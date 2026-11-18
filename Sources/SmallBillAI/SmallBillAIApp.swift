@@ -61,16 +61,16 @@ enum RecordRoute: Hashable {
 }
 
 enum SheetRoute: Identifiable {
+    case importAnyDocument
     case importDocument(DocumentKind)
     case sharedInbox
-    case manualBill
     case manualExpense
 
     var id: String {
         switch self {
+        case .importAnyDocument: "import"
         case .importDocument(let kind): kind.rawValue
         case .sharedInbox: "shared-inbox"
-        case .manualBill: "manual-bill"
         case .manualExpense: "manual-expense"
         }
     }
@@ -128,14 +128,15 @@ struct RootView: View {
         .sheet(item: $sheet, onDismiss: { refreshSharedImports() }) { route in
             NavigationStack {
                 switch route {
+                case .importAnyDocument:
+                    ImportView(kind: .bill, detectsKind: true)
+                        .recordDestinations()
                 case .importDocument(let kind):
                     ImportView(kind: kind)
                         .recordDestinations()
                 case .sharedInbox:
                     SharedInboxView(entries: $sharedEntries, initialEntry: firstSharedEntry)
                         .recordDestinations()
-                case .manualBill:
-                    BillEditor(currency: store.currency)
                 case .manualExpense:
                     ExpenseEditor(currency: store.currency)
                 }

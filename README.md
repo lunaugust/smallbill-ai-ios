@@ -33,8 +33,8 @@ On macOS, run `xtool dev generate-xcode-project` and open the generated project 
 ## Share a screenshot, image, or PDF
 
 1. Open the document in Files, Photos, a PDF viewer, or the iPhone screenshot preview and tap **Share**. Choose **SmallBill AI** in the app row, or look under **More**.
-2. Tap **Agregar**, then **Listo**. Open SmallBill AI. If there is one newly shared document, it opens for processing. If there are several, choose one in **Documentos compartidos**.
-3. Choose **Factura** or **Ticket** if needed, tap **Revisar datos**, and confirm the extracted fields before saving.
+2. SmallBill AI prepares the document as soon as you select it in the Share sheet. When it’s ready, tap **Listo** and open the app. If there is one newly shared document, it opens for processing. If there are several, choose one in **Documentos compartidos**.
+3. Review opens automatically after processing. Check the fields and open **Documento original** to compare. Change **Tipo de documento** if needed, then tap **Guardar** to confirm the reviewed data.
 
 Share one file at a time, up to 20 MB. The 10-page PDF import limit also applies. Closing review keeps the file in **Documentos compartidos**, accessible from the tray button on **Inicio**. Swipe a file to delete it. Saving a reviewed record removes its temporary inbox copy.
 
@@ -52,11 +52,11 @@ All documents here are synthetic. Use the [two-page gas PDF](output/pdf/ecogas-p
 
 | Flow | Verify |
 | --- | --- |
-| Gas bill | Import the two-page PDF as a factura. Review Ecogas, Suministros, ARS 29.169,65, first due 24/11/2026 and second due 03/12/2026 for ARS 30.250,00. Verify the issue date is 12/11/2026. The invoice is pending after save. |
+| Gas bill | From **Inicio**, tap **Importar documento**, then choose the two-page PDF from Files. Verify that review opens automatically as a factura and that **Documento original** opens. Review Ecogas, Suministros, ARS 29.169,65, first due 24/11/2026 and second due 03/12/2026 for ARS 30.250,00. Verify the issue date is 12/11/2026. Tap **Guardar** and verify the invoice is pending. |
 | Other utilities | Use `epec.png` for a single deadline, `agua.png` for an invoice without a due date, `internet.png` for USD and an unknown second amount, and `metrogas.png` for conflicting totals. Check that the amount conflicts and missing dates require review. |
 | Share sheet | Share the two-page synthetic PDF from Files and a screenshot or image from Photos. Confirm SmallBill AI appears in the apps row or under More. Verify the app opens the document on foreground, OCR runs, cancel keeps the pending copy, save clears it, and reopening the stored original works. Test once with the app closed and once with an existing draft open. |
 | Apple Intelligence | With the model ready, share a bill and confirm the review screen shows **Análisis local con Apple Intelligence**. Check that a tax authorization date such as CESP does not populate the payment deadline. Repeat with Apple Intelligence disabled and confirm review still opens. |
-| Receipts | Scan `supermercado.png` and `cafeteria.png`. Check purchase date and amount review, then save each as a paid expense. |
+| Receipts | Scan `supermercado.png` and `cafeteria.png`. Try importing from **Inicio** and from **Gastos**. Check purchase date and amount review, change the document type and back before editing, then save each as a paid expense. |
 | Manual entry and retention | Create and edit manual bills, expenses, and a custom category. Relaunch. Search and filter by month, category, and currency. Verify ARS and USD totals separately. |
 | Duplicate import | Reimport the exact gas PDF. The duplicate prompt offers to open the existing bill. Cancel and verify only one bill exists. |
 | Permissions and reminders | Test permission deferred, allowed, denied, and revoked after authorization. Use a future first deadline and eligible local times, including today and tomorrow. Check the default 3/1/0 offsets, past-time skipping, due-date edits, foreground/background delivery, and opening the relevant bill from a notification. |

@@ -59,6 +59,7 @@ final class ShareViewController: UIViewController {
         let extensionHint = (filename as NSString).pathExtension
         let suffix = extensionHint.isEmpty ? (type.preferredFilenameExtension ?? "") : extensionHint
         let fullName = (candidate as NSString).pathExtension.isEmpty && !suffix.isEmpty ? candidate + "." + suffix : candidate
+        try Task.checkCancellation()
         try await Task.detached(priority: .userInitiated) {
             try inbox.enqueue(data, named: fullName)
         }.value
@@ -96,29 +97,28 @@ final class ShareViewController: UIViewController {
 }
 
 private struct ShareDocumentView: View {
+    private enum Transfer {
+        case ready, transferring, transferred, failed(String)
+    }
+
     let save: @MainActor () async throws -> Void
     let finish: @MainActor () -> Void
     let cancel: @MainActor () -> Void
-    @State private var saving = false
-    @State private var saved = false
-    @State private var problem: String?
+    @State private var transfer = Transfer.ready
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 14) {
-                    if saved {
+                    switch transfer {
+                    case .transferred:
                         Label("Documento listo para revisar", systemImage: "checkmark.circle.fill")
                             .font(.headline)
                         Text("Abrí SmallBill AI para revisar los datos y guardar el documento.")
-                    } else if saving {
+                    case .ready, .transferring:
                         ProgressView("Preparando el documento…")
-                    } else if let problem {
+                    case .failed(let problem):
                         Text(problem)
-                    } else {
-                        Label("Importar documento", systemImage: "doc.badge.plus")
-                            .font(.headline)
-                        Text("Agregá un PDF o una imagen para revisar en SmallBill AI.")
                     }
                 }
                 .multilineTextAlignment(.center)
@@ -128,40 +128,44 @@ private struct ShareDocumentView: View {
             .navigationTitle("SmallBill AI")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !saved {
+                if case .failed = transfer {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancelar", action: cancel).disabled(saving)
+                        Button("Cancelar", action: cancel)
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    if saved {
+                if case .transferred = transfer {
+                    ToolbarItem(placement: .confirmationAction) {
                         Button("Listo", action: finish)
-                    } else {
-                        Button("Agregar", action: add).disabled(saving || problem != nil)
                     }
                 }
             }
         }
-        .interactiveDismissDisabled(saving)
+        .interactiveDismissDisabled(isTransferring)
         .environment(\.locale, Locale(identifier: "es_AR"))
+        .task {
+            guard case .ready = transfer else { return }
+            transfer = .transferring
+            await stageDocument()
+        }
     }
 
-    private func add() {
-        saving = true
-        Task {
-            defer { saving = false }
-            do {
-                try await save()
-                saved = true
-            } catch SharedImportError.unavailable {
-                problem = "El acceso compartido no está disponible con esta instalación. Podés importar desde Fotos o Archivos en SmallBill AI."
-            } catch SharedImportError.tooLarge {
-                problem = "El documento supera los 20 MB."
-            } catch SharedImportError.multipleDocuments {
-                problem = "Compartí un documento por vez."
-            } catch {
-                problem = "No pudimos recibir el documento. Probá con un PDF, JPEG, PNG o HEIC."
-            }
+    private var isTransferring: Bool {
+        if case .transferring = transfer { return true }
+        return false
+    }
+
+    private func stageDocument() async {
+        do {
+            try await save()
+            transfer = .transferred
+        } catch SharedImportError.unavailable {
+            transfer = .failed("El acceso compartido no está disponible con esta instalación. Podés importar desde Fotos o Archivos en SmallBill AI.")
+        } catch SharedImportError.tooLarge {
+            transfer = .failed("El documento supera los 20 MB.")
+        } catch SharedImportError.multipleDocuments {
+            transfer = .failed("Compartí un documento por vez.")
+        } catch {
+            transfer = .failed("No pudimos recibir el documento. Probá con un PDF, JPEG, PNG o HEIC.")
         }
     }
 }

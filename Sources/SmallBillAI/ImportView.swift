@@ -10,7 +10,8 @@ struct ImportView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @State var kind: DocumentKind
+    let kind: DocumentKind
+    var detectsKind = false
     var extractor: any DocumentTextExtractor = LocalDocumentExtractor()
     var parser: any InvoiceParsing = InvoiceParser()
     var sharedEntry: SharedImportInbox.Entry?
@@ -19,18 +20,50 @@ struct ImportView: View {
     @State private var filePicker = false
     @State private var showCamera = false
     @State private var photo: PhotosPickerItem?
-    @State private var capture: CapturedDocument?
-    @State private var extracted: ExtractedDocument?
-    @State private var drafts: [DocumentKind: ImportDraft] = [:]
-    @State private var review = false
-    @State private var manual = false
+    @State private var pendingCapture: Result<CapturedDocument, Error>?
+    @State private var imported: ImportResult?
+    @State private var overrideKind: DocumentKind?
+    @State private var manualKind: DocumentKind?
     @State private var task: Task<Void, Never>?
     @State private var job: UUID?
     @State private var progress: (done: Int, total: Int) = (0, 0)
     @State private var problem: String?
     @State private var cameraDenied = false
 
+    private struct ImportResult {
+        let capture: CapturedDocument
+        let extracted: ExtractedDocument
+        let bill: ImportDraft
+        let receipt: ImportDraft
+        let initialKind: DocumentKind
+    }
+
     var body: some View {
+        Group {
+            if let imported {
+                let reviewKind = overrideKind ?? imported.initialKind
+                let draft = reviewKind == .bill ? imported.bill : imported.receipt
+                RecordEditor(
+                    kind: reviewKind, currency: store.currency,
+                    review: ReviewedDocument(capture: imported.capture, extracted: imported.extracted, draft: draft),
+                    didSave: finishReview,
+                    onCancel: cancelReview,
+                    onChangeKind: { overrideKind = reviewKind == .bill ? .receipt : .bill }
+                )
+                .id(reviewKind)
+            } else {
+                sourceForm
+            }
+        }
+        .onDisappear(perform: cancelWork)
+        .task {
+            guard let sharedEntry, !startedSharedImport else { return }
+            startedSharedImport = true
+            loadShared(sharedEntry)
+        }
+    }
+
+    private var sourceForm: some View {
         Form {
             if task != nil {
                 Section(tr("Procesando")) {
@@ -46,50 +79,32 @@ struct ImportView: View {
                     }
                     Button(tr("Cancelar procesamiento"), role: .cancel, action: cancelWork)
                 }
+            } else if let sharedEntry {
+                Section(tr("Documento compartido")) {
+                    Text(sharedEntry.name)
+                    Button(tr("Reintentar")) { loadShared(sharedEntry) }
+                }
             } else {
-                if let capture, let extracted {
-                    Section(tr("Documento original")) {
-                        DocumentPreview(data: capture.data, isPDF: extracted.isPDF)
-                        Text(extracted.pages == 1 ? tr("1 página procesada") :
-                             String.localizedStringWithFormat(tr("%lld páginas procesadas"), Int64(extracted.pages)))
+                Section {
+                    Button(tr("Escanear con la cámara"), systemImage: "doc.viewfinder", action: openCamera)
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Label(tr("Elegir de Fotos"), systemImage: "photo")
                     }
-                    Section {
-                        Picker(tr("Tipo de documento"), selection: $kind) {
-                            Text(tr("Factura")).tag(DocumentKind.bill)
-                            Text(tr("Ticket")).tag(DocumentKind.receipt)
-                        }
-                        Button(tr("Revisar datos")) { review = true }.fontWeight(.semibold)
-                        if sharedEntry == nil {
-                            Button(tr("Elegir otro documento")) {
-                                self.capture = nil
-                                self.extracted = nil
-                                drafts = [:]
-                            }
-                        }
-                    }
-                } else if let sharedEntry {
-                    Section(tr("Documento compartido")) {
-                        Text(sharedEntry.name)
-                        Button(tr("Reintentar")) { loadShared(sharedEntry) }
-                    }
-                } else {
-                    Section(tr("Seleccionar documento")) {
-                        Button(tr("Cámara"), systemImage: "camera", action: openCamera)
-                        PhotosPicker(selection: $photo, matching: .images) {
-                            Label(tr("Fotos"), systemImage: "photo")
-                        }
-                        Button(tr("Archivos"), systemImage: "folder") { filePicker = true }
-                        Text(tr("PDF, JPEG, PNG o HEIC. Hasta 20 MB y 10 páginas."))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    Section {
-                        Button(tr("Cargar a mano"), systemImage: "square.and.pencil") { manual = true }
+                    Button(tr("Elegir de Archivos"), systemImage: "folder") { filePicker = true }
+                } footer: {
+                    Text(tr("PDF, JPEG, PNG o HEIC. Hasta 20 MB y 10 páginas."))
+                }
+                Section {
+                    if detectsKind {
+                        Button(tr("Factura manual"), systemImage: "square.and.pencil") { manualKind = .bill }
+                        Button(tr("Gasto manual"), systemImage: "square.and.pencil") { manualKind = .receipt }
+                    } else {
+                        Button(tr("Cargar a mano"), systemImage: "square.and.pencil") { manualKind = kind }
                     }
                 }
             }
         }
-        .navigationTitle(kind == .bill ? tr("Importar factura") : tr("Escanear ticket"))
+        .navigationTitle(importTitle)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 if sharedEntry == nil {
@@ -113,25 +128,15 @@ struct ImportView: View {
                 return CapturedDocument(data: data, name: ext.map { "Foto." + $0 } ?? "Foto", source: .photos)
             }
         }
-        .fullScreenCover(isPresented: $showCamera) {
+        .fullScreenCover(isPresented: $showCamera, onDismiss: processCapture) {
             if VNDocumentCameraViewController.isSupported {
                 DocumentScanner(completion: cameraResult).ignoresSafeArea()
             } else {
                 StillCamera(completion: cameraResult).ignoresSafeArea()
             }
         }
-        .navigationDestination(isPresented: $review) {
-            if let capture, let extracted, let draft = drafts[kind] {
-                let document = ReviewedDocument(capture: capture, extracted: extracted, draft: draft)
-                if kind == .bill {
-                    BillEditor(currency: store.currency, review: document, didSave: finishReview)
-                } else {
-                    ExpenseEditor(currency: store.currency, review: document, didSave: finishReview)
-                }
-            }
-        }
-        .navigationDestination(isPresented: $manual) {
-            if kind == .bill { BillEditor(currency: store.currency, didSave: { dismiss() }) }
+        .navigationDestination(item: $manualKind) { manualKind in
+            if manualKind == .bill { BillEditor(currency: store.currency, didSave: { dismiss() }) }
             else { ExpenseEditor(currency: store.currency, didSave: { dismiss() }) }
         }
         .problemAlert($problem)
@@ -143,12 +148,11 @@ struct ImportView: View {
         } message: {
             Text(message(for: DocumentError.cameraDenied))
         }
-        .onDisappear(perform: cancelWork)
-        .onAppear {
-            guard let sharedEntry, !startedSharedImport else { return }
-            startedSharedImport = true
-            loadShared(sharedEntry)
-        }
+    }
+
+    private var importTitle: String {
+        if detectsKind || sharedEntry != nil { return tr("Importar documento") }
+        return kind == .bill ? tr("Importar factura") : tr("Escanear ticket")
     }
 
     private func loadShared(_ entry: SharedImportInbox.Entry) {
@@ -158,6 +162,15 @@ struct ImportView: View {
     private func finishReview() {
         if let onSharedSave { onSharedSave() }
         else { dismiss() }
+    }
+
+    private func cancelReview() {
+        if sharedEntry != nil {
+            dismiss()
+        } else {
+            imported = nil
+            overrideKind = nil
+        }
     }
 
     private func openCamera() {
@@ -177,7 +190,13 @@ struct ImportView: View {
     }
 
     private func cameraResult(_ result: Result<CapturedDocument, Error>?) {
+        pendingCapture = result
         showCamera = false
+    }
+
+    private func processCapture() {
+        let result = pendingCapture
+        pendingCapture = nil
         switch result {
         case .success(let document): begin { document }
         case .failure(let error): problem = message(for: error)
@@ -204,20 +223,24 @@ struct ImportView: View {
                 }
                 let currency = store.currency
                 let parser = self.parser
+                let defaultKind = kind
+                let shouldDetectKind = detectsKind || sharedEntry != nil
                 let parsed = await Task.detached(priority: .userInitiated) {
                     let detected = parser.parse(result.text, kind: nil, currency: currency)
                     let bill = (detected.kind == .bill ? detected : parser.parse(result.text, kind: .bill, currency: currency))
                         .addingModelEvidence(result.modelEvidence, sourceText: result.text, currency: currency)
                     let receipt = (detected.kind == .receipt ? detected : parser.parse(result.text, kind: .receipt, currency: currency))
                         .addingModelEvidence(result.modelEvidence, sourceText: result.text, currency: currency)
-                    let kind: DocumentKind = bill.firstDue.candidates.isEmpty ? detected.kind : .bill
-                    return (kind, [DocumentKind.bill: bill, .receipt: receipt])
+                    let kind: DocumentKind
+                    if shouldDetectKind && detected.hasRecognizedText {
+                        kind = bill.firstDue.candidates.isEmpty ? detected.kind : .bill
+                    } else {
+                        kind = defaultKind
+                    }
+                    return ImportResult(capture: document, extracted: result, bill: bill, receipt: receipt, initialKind: kind)
                 }.value
                 try Task.checkCancellation()
-                capture = document
-                extracted = result
-                drafts = parsed.1
-                if document.source == .share { kind = parsed.0 }
+                imported = parsed
             } catch is CancellationError {
                 return
             } catch {
