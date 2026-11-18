@@ -6,15 +6,15 @@
 | --- | --- |
 | `swift --version` and `swift package --version` | Both reported 6.4.2 on x86_64 Linux. |
 | `swift sdk list` | Reported `darwin`. The iPhone cross-compile used iPhoneOS 27.2 SDK headers and libraries, targeting `arm64-apple-ios17.0`. |
-| `scripts/test-linux.sh` | Passed 17 Swift Testing tests. New coverage checks the EPEC footer, payable amount versus billed total, CESP date exclusion, and review of uncorroborated or conflicting model evidence. |
+| `scripts/test-linux.sh` | Passed 17 Swift Testing tests, including the EPEC footer, payable amount versus billed total, CESP date exclusion, and review of uncorroborated or conflicting model evidence. |
 | `xtool --version` and `xtool dev build --help` | Reported xtool 1.24.0. Build help lists `--ipa` and `--sign` separately. |
 | `scripts/build-ios.sh` | Release cross-build and IPA packaging passed via `xtool dev build --configuration release --ipa`. |
 | `scripts/verify-ipa.sh` | Checked archive integrity, iPhone-only bundle metadata, arm64 iOS 17 Mach-O executables, Spanish localization, camera permission, the embedded Share extension registration and Objective-C controller, and absence of code signatures and embedded profiles. |
 | Foundation Models linkage | Verified an optional Mach-O load of Foundation Models in the containing app. The Share extension does not link it. |
-| `xtool devices --usb --no-wait` | Detected a connected iPhone. No signing or installation was performed. |
+| `xtool devices --usb --no-wait` | Detected a connected iPhone. xtool had no authenticated signing session. |
 
 **Artifact** [SmallBillAI-unsigned.ipa](dist/SmallBillAI-unsigned.ipa)  
-**SHA-256** `59413ebedc5e830d0a220b6624a727bc42d0741838879c8cef482143ae9bfa48`
+**SHA-256** `492c264803a616c20a9d8666c249a60bceee904117cc9a7b76e2b463c024ef83`
 
 The initial build stopped because this Linux SDK could not expand SwiftData's `@Model` macro. The release uses the explicit SwiftData model documented in [DECISIONS.md](DECISIONS.md).
 

@@ -24,7 +24,6 @@
 "Comercio" = "Comercio";
 "Compra" = "Compra";
 "Confirmar pago" = "Confirmar pago";
-"Confirmo que revisé los datos" = "Confirmo que revisé los datos";
 "Cámara" = "Cámara";
 "Cámara desactivada" = "Cámara desactivada";
 "Datos" = "Datos";
@@ -143,6 +142,13 @@
 "Reintentar" = "Reintentar";
 "Revisar" = "Revisar";
 "Revisar datos" = "Revisar datos";
+"Al cambiar el tipo de documento, se perderán los cambios que hiciste en esta revisión." = "Al cambiar el tipo de documento, se perderán los cambios que hiciste en esta revisión.";
+"Cambiar a factura" = "Cambiar a factura";
+"Cambiar a ticket" = "Cambiar a ticket";
+"Elegir de Archivos" = "Elegir de Archivos";
+"Elegir de Fotos" = "Elegir de Fotos";
+"Escanear con la cámara" = "Escanear con la cámara";
+"Importar documento" = "Importar documento";
 "Revisá el espacio disponible en el iPhone y volvé a intentar." = "Revisá el espacio disponible en el iPhone y volvé a intentar.";
 "Revisá los datos antes de guardar" = "Revisá los datos antes de guardar";
 "Revisá que los importes usen la misma moneda." = "Revisá que los importes usen la misma moneda.";

@@ -36,6 +36,7 @@ struct SharedInboxView: View {
             ImportView(kind: .bill, sharedEntry: entry, onSharedSave: {
                 selected = nil
                 remove(entry)
+                if entries.isEmpty { dismiss() }
             })
         }
         .task {

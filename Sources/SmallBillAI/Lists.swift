@@ -8,7 +8,6 @@ struct HomeView: View {
     let open: (SheetRoute) -> Void
     @State private var month = LocalDate()
     @State private var currency: Currency?
-    @State private var scanMenu = false
 
     private var selection: Currency { currency ?? store.currency }
 
@@ -54,21 +53,16 @@ struct HomeView: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(tr("Inicio"))
         .safeAreaInset(edge: .bottom) {
-            Button { scanMenu = true } label: {
-                Label(tr("Escanear"), systemImage: "viewfinder")
+            Button { open(.importAnyDocument) } label: {
+                Label(tr("Importar documento"), systemImage: "doc.badge.plus")
                     .font(.headline)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .frame(minHeight: 44)
             }
             .buttonStyle(.borderedProminent)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(.bar)
-        }
-        .confirmationDialog(tr("Escanear"), isPresented: $scanMenu, titleVisibility: .visible) {
-            Button(tr("Factura")) { open(.importDocument(.bill)) }
-            Button(tr("Ticket")) { open(.importDocument(.receipt)) }
-            Button(tr("Gasto manual")) { open(.manualExpense) }
         }
     }
 
@@ -244,11 +238,7 @@ struct BillsView: View {
         .navigationTitle(tr("Facturas"))
         .searchable(text: $search, prompt: tr("Buscar facturas"))
         .toolbar {
-            Menu {
-                Button(tr("Importar factura"), systemImage: "doc.viewfinder") { open(.importDocument(.bill)) }
-                Button(tr("Factura manual"), systemImage: "square.and.pencil") { open(.manualBill) }
-            } label: { Image(systemName: "plus") }
-            .accessibilityLabel(tr("Agregar factura"))
+            Button(tr("Agregar factura"), systemImage: "plus") { open(.importDocument(.bill)) }
         }
     }
 }
