@@ -105,9 +105,15 @@ private struct RecordEditor: View {
                 Section(tr("Documento original")) {
                     DocumentPreview(data: review.capture.data, isPDF: review.extracted.isPDF)
                     if review.extracted.isPDF {
-                        Text(String.localizedStringWithFormat(tr("%lld páginas procesadas"), Int64(review.extracted.pages)))
+                        Text(review.extracted.pages == 1 ? tr("1 página procesada") :
+                             String.localizedStringWithFormat(tr("%lld páginas procesadas"), Int64(review.extracted.pages)))
                             .foregroundStyle(.secondary)
                     }
+                    let usedModel = !review.extracted.modelEvidence.isEmpty
+                    Label(usedModel ? tr("Análisis local con Apple Intelligence") : tr("Lectura local del documento"),
+                          systemImage: usedModel ? "sparkles" : "doc.text.viewfinder")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     Notice(text: tr("Revisá los datos antes de guardar"), symbol: "checkmark.seal")
                     if !review.draft.hasRecognizedText {
                         Notice(text: tr("No pudimos leer texto. Podés completar los datos a mano."))

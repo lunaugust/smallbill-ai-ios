@@ -245,3 +245,73 @@ func invalidAmounts(_ input: String) {
     #expect(draft.amount.suggested == Money(2_916_965, .ars))
     #expect(draft.secondDue.candidates.isEmpty)
 }
+
+@Test func utilityBillWithProviderFooterAndFiscalDate() {
+    let draft = InvoiceParser().parse("""
+    F
+    Factura de electricidad
+    Fecha de emisión: 10/11/2026
+    Período facturado: Octubre 2026
+    Liquidación
+    Datos del servicio
+    Tarifa mensual
+    Detalle del consumo
+    Información al usuario
+    Dudas y consultas
+    Aviso anterior    VENCIMIENTO: 25/11/2026
+    TOTAL FACTURADO: $139.800,00
+    TOTAL A PAGAR: $139.801,00
+    Intereses desde el vencimiento anterior al 01/11/2026
+    www.epec.com.ar
+    Fecha de vencimiento C.E.S.P.: 21/11/2026
+    """)
+    #expect(draft.provider.suggested == "EPEC")
+    #expect(draft.amount.suggested == Money(13_980_100, .ars))
+    #expect(draft.firstDue.suggested == day(2026, 11, 25))
+    #expect(draft.firstDue.candidates.count == 1)
+    #expect(draft.issueDate.suggested == day(2026, 11, 10))
+    #expect(InvoiceParser().parse("F\nFactura").provider.suggested == nil)
+
+    let model = InvoiceModelEvidence(excerpts: [.total: "TOTAL FACTURADO: $139.800,00"])
+    let withModel = draft.addingModelEvidence([model], sourceText: "TOTAL FACTURADO: $139.800,00", currency: .ars)
+    #expect(withModel.amount.suggested == Money(13_980_100, .ars))
+}
+
+@Test func modelOnlyEvidenceRequiresSelection() {
+    let source = "F\nFactura\nFecha de Vto. CESP 21/11/2026"
+    let draft = InvoiceParser().parse(source)
+    let model = InvoiceModelEvidence(excerpts: [
+        .provider: "EPEC", .total: "TOTAL A PAGAR: $139.801,00",
+        .firstDue: "VENCIMIENTO: 25/11/2026", .secondDue: "Fecha de vencimiento C.E.S.P.: 21/11/2026",
+        .secondTotal: "Importe segundo vencimiento: -$10,00"
+    ])
+    let reviewed = draft.addingModelEvidence([model], sourceText: source, currency: .ars)
+    #expect(reviewed.provider.suggested == nil)
+    #expect(reviewed.provider.candidates.first?.value == "EPEC")
+    #expect(reviewed.amount.suggested == nil)
+    #expect(reviewed.amount.candidates.first?.value == Money(13_980_100, .ars))
+    #expect(reviewed.firstDue.suggested == nil)
+    #expect(reviewed.firstDue.candidates.first?.value == day(2026, 11, 25))
+    #expect(reviewed.secondDue.candidates.isEmpty)
+    #expect(reviewed.secondAmount.candidates.isEmpty)
+}
+
+@Test func corroboratedModelEvidenceKeepsConflictsVisible() {
+    let primary = """
+    Compras de prueba
+    Fecha: 18/11/2026
+    TOTAL A PAGAR $139.801,00
+    """
+    let source = primary + "\nTOTAL A PAGAR $139.800,00"
+    let draft = InvoiceParser().parse(primary, kind: .receipt)
+    let model = InvoiceModelEvidence(excerpts: [
+        .provider: "Compras de prueba", .total: "TOTAL A PAGAR $139.800,00",
+        .purchaseDate: "Fecha: 18/11/2026", .firstDue: "VENCIMIENTO: 25/11/2026"
+    ])
+    let reviewed = draft.addingModelEvidence([model], sourceText: source, currency: .ars)
+    #expect(reviewed.provider.suggested == "Compras de prueba")
+    #expect(reviewed.amount.suggested == nil)
+    #expect(Set(reviewed.amount.candidates.map(\.value)) == [Money(13_980_100, .ars), Money(13_980_000, .ars)])
+    #expect(reviewed.purchaseDate.suggested == day(2026, 11, 18))
+    #expect(reviewed.firstDue.candidates.isEmpty)
+}

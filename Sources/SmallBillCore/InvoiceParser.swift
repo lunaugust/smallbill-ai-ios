@@ -59,33 +59,40 @@ public struct InvoiceParser: InvoiceParsing {
             let evidence = line + (following.isEmpty ? "" : "\n" + following)
             let isSecond = key.contains("segundo") || key.contains("2do") || key.contains("2o") || key.contains("2 venc")
             let isFirst = key.contains("primer") || key.contains("1er") || key.contains("1o") || key.contains("1 venc")
-            let isDue = key.contains("vencimiento") || key.contains("vence") || key.contains("pagar hasta")
+            let fiscalDate = ["cesp", "c e s p", "cae", "c a e", "caea"].contains { (" " + key + " ").contains(" " + $0 + " ") }
+            let deadlineLabel = line.firstMatch(of: /(?i)\b(?:vencimiento|vence|vto\.?)\s*(?:[:]|(?=[0-9])|$)/)
+            let isDue = !fiscalDate && (deadlineLabel != nil || key.contains("pagar hasta"))
             let dateValues = LocalDate.extract(from: line)
             let dates = dateValues.isEmpty && following.wholeMatch(of: LocalDate.pattern) != nil
                 ? LocalDate.extract(from: following) : dateValues
 
             let payThrough = line.firstMatch(of: /(?i)\bpagar\s+hasta\b/)
             if kind == .bill {
-                if let payThrough {
+                if let payThrough, !fiscalDate {
                     let suffix = String(line[payThrough.range.upperBound...])
                     let deadline = LocalDate.extract(from: suffix)
                     let nextLineDate = following.wholeMatch(of: LocalDate.pattern) != nil ? LocalDate.extract(from: following) : []
                     let candidates = deadline.isEmpty && ["", "el"].contains(suffix.merchantKey) ? nextLineDate : deadline
                     let values = candidates.map { Suggestion(value: $0, evidence: evidence, strength: 4) }
                     if isSecond { secondDues += values } else { dues += values }
-                } else if isDue, !key.hasPrefix("importe"), !key.hasPrefix("total") {
-                    let values = dates.map { Suggestion(value: $0, evidence: evidence, strength: isSecond || isFirst ? 4 : 3) }
+                } else if isDue, !key.hasPrefix("importe"), !key.hasPrefix("total"), let deadlineLabel {
+                    let suffix = String(line[deadlineLabel.range.upperBound...])
+                    let inline = LocalDate.extract(from: suffix)
+                    let candidates = suffix.merchantKey.isEmpty && following.wholeMatch(of: LocalDate.pattern) != nil
+                        ? LocalDate.extract(from: following) : inline
+                    let values = candidates.map { Suggestion(value: $0, evidence: evidence, strength: isSecond || isFirst ? 4 : 3) }
                     if isSecond { secondDues += values } else { dues += values }
                 }
                 if key.contains("emision") || key.contains("fecha de factura") || key.contains("fecha del documento") {
-                    let issueDates = payThrough.map { LocalDate.extract(from: String(line[..<$0.range.lowerBound])) } ?? dates
+                    let paymentLabel = payThrough ?? deadlineLabel
+                    let issueDates = paymentLabel.map { LocalDate.extract(from: String(line[..<$0.range.lowerBound])) } ?? dates
                     issues += issueDates.map { Suggestion(value: $0, evidence: evidence, strength: 3) }
                 }
             } else if !isDue, key.contains("fecha") || line.prefixMatch(of: LocalDate.pattern) != nil {
                 purchases += dates.map { Suggestion(value: $0, evidence: evidence, strength: 3) }
             }
 
-            let rank = amountRank(key, isDue: isDue, isFirst: isFirst, isSecond: isSecond)
+            let rank = amountRank(key, isDue: isDue || (!fiscalDate && key.contains("vencimiento")), isFirst: isFirst, isSecond: isSecond)
             if rank > 0 {
                 var values = money(in: line, currency: currency, allowPlain: !isDue || key.hasPrefix("importe"))
                 if values.isEmpty, let value = invoiceMoney(following, currency: currency), value.minor > 0 {
@@ -109,13 +116,13 @@ public struct InvoiceParser: InvoiceParsing {
                 }
             }
 
-            let known = line.firstMatch(of: /(?i)\b(ecogas|metrogas|epec|edenor|edesur|aysa|naturgy|osde|carrefour|coto|jumbo)\b/)
-            if let known, index < 10 {
+            let known = key.firstMatch(of: /(?i)\b(ecogas|metrogas|epec|edenor|edesur|aysa|naturgy|osde|carrefour|coto|jumbo)\b/)
+            if let known, index < 10 || key == "epec" || key.contains("epec com ar") {
                 let name = String(known.1)
                 let displayName = ["epec", "aysa", "osde"].contains(name.lowercased()) ? name.uppercased() : name.capitalized
                 providers.append(Suggestion(value: displayName, evidence: line, strength: 4))
             } else if index < 4, !isDue, rank == 0, dates.isEmpty, line.count <= 75,
-                      key.rangeOfCharacter(from: .letters) != nil,
+                      key.filter(\.isLetter).count >= 2,
                       !["factura", "ticket", "fecha", "periodo", "cuit", "iva", "comprobante", "original", "copia", "pago"].contains(where: { key.hasPrefix($0) }) {
                 providers.append(Suggestion(value: line, evidence: line, strength: max(1, 3 - index)))
             }
@@ -139,9 +146,10 @@ public struct InvoiceParser: InvoiceParsing {
     }
 
     private func amountRank(_ key: String, isDue: Bool, isFirst: Bool, isSecond: Bool) -> Int {
+        if key.hasPrefix("importe a pagar") || key.contains("total a pagar") ||
+            key == "total factura" || key.hasPrefix("total factura ") { return 4 }
         if key.contains("subtotal") || key.hasPrefix("iva") || key.contains("impuesto") { return 0 }
         if isDue && (isFirst || isSecond) { return 4 }
-        if key.hasPrefix("importe a pagar") || key.contains("total a pagar") || key.hasPrefix("total factura") { return 4 }
         if key == "total" || key.hasPrefix("total ") || key == "importe" || key.hasPrefix("importe ") { return 3 }
         if isDue { return 2 }
         if key.hasPrefix("saldo") { return 1 }

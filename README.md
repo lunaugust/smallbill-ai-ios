@@ -38,6 +38,14 @@ On macOS, run `xtool dev generate-xcode-project` and open the generated project 
 
 Share one file at a time, up to 20 MB. The 10-page PDF import limit also applies. Closing review keeps the file in **Documentos compartidos**, accessible from the tray button on **Inicio**. Swipe a file to delete it. Saving a reviewed record removes its temporary inbox copy.
 
+## On-device document analysis
+
+- **iOS 27 with Apple Intelligence available:** Foundation Models analyzes the photo or rendered PDF page alongside text from Vision and the PDF. [Apple’s multimodal prompting documentation](https://developer.apple.com/documentation/foundationmodels/analyzing-images-with-multimodal-prompting)
+- **iOS 26 with Apple Intelligence available:** Foundation Models analyzes the text extracted on the iPhone. Apple Intelligence needs to be enabled and ready on an eligible device. [Apple’s Foundation Models updates](https://developer.apple.com/documentation/Updates/FoundationModels)
+- **Other iPhones:** Vision, PDF text extraction, and the local parser are available from iOS 17. This path also handles model errors.
+
+The review screen shows **Análisis local con Apple Intelligence** when the model returns excerpts. Uncorroborated values appear as options under **Revisar**, and conflicting values stay unselected. Compare each suggestion with the original before saving. All document analysis runs locally.
+
 ## iPhone test checklist
 
 All documents here are synthetic. Use the [two-page gas PDF](output/pdf/ecogas-prueba.pdf) in Files and the [image fixtures](Fixtures/Device/) in Photos or print them for camera testing. The examples use fixed dates. Set a different date in a test copy of a bill on the device when checking future reminder fire times.
@@ -47,6 +55,7 @@ All documents here are synthetic. Use the [two-page gas PDF](output/pdf/ecogas-p
 | Gas bill | Import the two-page PDF as a factura. Review Ecogas, Suministros, ARS 29.169,65, first due 24/11/2026 and second due 03/12/2026 for ARS 30.250,00. Verify the issue date is 12/11/2026. The invoice is pending after save. |
 | Other utilities | Use `epec.png` for a single deadline, `agua.png` for an invoice without a due date, `internet.png` for USD and an unknown second amount, and `metrogas.png` for conflicting totals. Check that the amount conflicts and missing dates require review. |
 | Share sheet | Share the two-page synthetic PDF from Files and a screenshot or image from Photos. Confirm SmallBill AI appears in the apps row or under More. Verify the app opens the document on foreground, OCR runs, cancel keeps the pending copy, save clears it, and reopening the stored original works. Test once with the app closed and once with an existing draft open. |
+| Apple Intelligence | With the model ready, share a bill and confirm the review screen shows **Análisis local con Apple Intelligence**. Check that a tax authorization date such as CESP does not populate the payment deadline. Repeat with Apple Intelligence disabled and confirm review still opens. |
 | Receipts | Scan `supermercado.png` and `cafeteria.png`. Check purchase date and amount review, then save each as a paid expense. |
 | Manual entry and retention | Create and edit manual bills, expenses, and a custom category. Relaunch. Search and filter by month, category, and currency. Verify ARS and USD totals separately. |
 | Duplicate import | Reimport the exact gas PDF. The duplicate prompt offers to open the existing bill. Cancel and verify only one bill exists. |
@@ -58,7 +67,7 @@ All documents here are synthetic. Use the [two-page gas PDF](output/pdf/ecogas-p
 ## Source layout
 
 - `Sources/SmallBillCore` contains Foundation-only models, parsing, categorization, reporting, and reminder planning.
-- `Sources/SmallBillAI` contains SwiftUI screens, SwiftData persistence, Vision and PDFKit extraction, and local notifications.
+- `Sources/SmallBillAI` contains SwiftUI screens, SwiftData persistence, Vision, PDFKit and Foundation Models extraction, and local notifications.
 - `Sources/SmallBillShare` contains the iOS Share extension. It copies the original to the local App Group inbox for the app to process.
 - `Tests/SmallBillCoreTests` contains Swift Testing coverage runnable on Linux.
 - [Implementation decisions](DECISIONS.md) describes the SwiftData model and document and reminder behavior.
