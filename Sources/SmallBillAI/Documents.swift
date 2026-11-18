@@ -41,16 +41,17 @@ struct ExtractedDocument: Sendable {
     let pages: Int
     let text: String
     let isPDF: Bool
+    let modelEvidence: [InvoiceModelEvidence]
 }
 
 protocol DocumentTextExtractor: Sendable {
     func extract(_ document: CapturedDocument, progress: @escaping @Sendable (Int, Int) -> Void) async throws -> ExtractedDocument
 }
 
-struct VisionExtractor: DocumentTextExtractor {
+struct LocalDocumentExtractor: DocumentTextExtractor {
     func extract(_ document: CapturedDocument, progress: @escaping @Sendable (Int, Int) -> Void) async throws -> ExtractedDocument {
         let work = Task.detached(priority: .userInitiated) {
-            try process(document, progress: progress)
+            try await process(document, progress: progress)
         }
         return try await withTaskCancellationHandler {
             try await work.value
@@ -59,13 +60,15 @@ struct VisionExtractor: DocumentTextExtractor {
         }
     }
 
-    private func process(_ document: CapturedDocument, progress: @Sendable (Int, Int) -> Void) throws -> ExtractedDocument {
+    private func process(_ document: CapturedDocument, progress: @Sendable (Int, Int) -> Void) async throws -> ExtractedDocument {
         try Task.checkCancellation()
         let data = document.data
         guard !data.isEmpty else { throw DocumentError.unreadable }
         guard data.count <= CapturedDocument.maximumBytes else { throw DocumentError.tooLarge }
         let isPDF = data.prefix(5).elementsEqual(Data("%PDF-".utf8)) || document.name.lowercased().hasSuffix(".pdf")
-        let text: String
+        var contents: [String] = []
+        var modelEvidence: [InvoiceModelEvidence] = []
+        let model = LocalInvoiceModel()
         let pages: Int
         let type: String
         if isPDF {
@@ -76,24 +79,21 @@ struct VisionExtractor: DocumentTextExtractor {
             pages = pdf.pageCount
             type = UTType.pdf.identifier
             progress(0, pages)
-            var contents: [String] = []
             for index in 0..<pages {
                 try Task.checkCancellation()
-                let content = try autoreleasepool {
+                let (image, pageText) = try autoreleasepool {
                     guard let page = pdf.page(at: index) else { throw DocumentError.unreadable }
                     let embedded = page.string?.trimmed ?? ""
-                    if !embedded.isEmpty { return embedded }
-                    let bounds = page.bounds(for: .cropBox).size
-                    guard bounds.width > 0, bounds.height > 0 else { throw DocumentError.unreadable }
-                    let scale = 2400 / max(bounds.width, bounds.height)
-                    let thumbnail = page.thumbnail(of: CGSize(width: bounds.width * scale, height: bounds.height * scale), for: .cropBox)
-                    guard let image = thumbnail.cgImage else { throw DocumentError.unreadable }
-                    return try recognize(image)
+                    let image = render(page)
+                    let recognized = image.flatMap { try? recognize($0) } ?? ""
+                    let text = [embedded, recognized].filter { !$0.isEmpty }.joined(separator: "\n—\n")
+                    return (image, text)
                 }
-                contents.append(content)
+                contents.append(pageText)
+                if let result = try? await model.read(image: image, text: pageText) { modelEvidence.append(result) }
+                try Task.checkCancellation()
                 progress(index + 1, pages)
             }
-            text = contents.joined(separator: "\n")
         } else {
             guard let imageSource = CGImageSourceCreateWithData(data as CFData, nil),
                   let identifier = CGImageSourceGetType(imageSource) else { throw DocumentError.unreadable }
@@ -106,13 +106,27 @@ struct VisionExtractor: DocumentTextExtractor {
             ] as CFDictionary) else { throw DocumentError.unreadable }
             pages = 1
             progress(0, pages)
-            text = try recognize(image)
+            let recognized = try? recognize(image)
+            let pageText = recognized ?? ""
+            contents.append(pageText)
+            if let result = try? await model.read(image: image, text: pageText) { modelEvidence.append(result) }
+            try Task.checkCancellation()
+            guard recognized != nil || !modelEvidence.isEmpty else { throw DocumentError.unreadable }
             progress(1, pages)
         }
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let attachment = Attachment(name: document.name, mediaType: type, sha256: hash,
                                     source: document.source, size: data.count)
-        return ExtractedDocument(attachment: attachment, pages: pages, text: text, isPDF: isPDF)
+        return ExtractedDocument(attachment: attachment, pages: pages, text: contents.joined(separator: "\n—\n"),
+                                 isPDF: isPDF, modelEvidence: modelEvidence)
+    }
+
+    private func render(_ page: PDFPage) -> CGImage? {
+        let bounds = page.bounds(for: .cropBox).size
+        guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else { return nil }
+        let scale = 2600 / max(bounds.width, bounds.height)
+        return page.thumbnail(of: CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale)),
+                              for: .cropBox).cgImage
     }
 
     private func recognize(_ image: CGImage) throws -> String {

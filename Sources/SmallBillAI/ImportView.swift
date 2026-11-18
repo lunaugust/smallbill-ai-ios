@@ -11,7 +11,7 @@ struct ImportView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State var kind: DocumentKind
-    var extractor: any DocumentTextExtractor = VisionExtractor()
+    var extractor: any DocumentTextExtractor = LocalDocumentExtractor()
     var parser: any InvoiceParsing = InvoiceParser()
     var sharedEntry: SharedImportInbox.Entry?
     var onSharedSave: (() -> Void)?
@@ -38,7 +38,10 @@ struct ImportView: View {
                         ProgressView(tr("Leyendo el documento"))
                     } else {
                         ProgressView(value: Double(progress.done), total: Double(progress.total)) {
-                            Text(String.localizedStringWithFormat(tr("%lld de %lld páginas"), Int64(progress.done), Int64(progress.total)))
+                            VStack(alignment: .leading) {
+                                Text(tr("Analizando el documento en el iPhone"))
+                                Text(String.localizedStringWithFormat(tr("%lld de %lld páginas"), Int64(progress.done), Int64(progress.total)))
+                            }
                         }
                     }
                     Button(tr("Cancelar procesamiento"), role: .cancel, action: cancelWork)
@@ -47,7 +50,8 @@ struct ImportView: View {
                 if let capture, let extracted {
                     Section(tr("Documento original")) {
                         DocumentPreview(data: capture.data, isPDF: extracted.isPDF)
-                        Text(String.localizedStringWithFormat(tr("%lld páginas procesadas"), Int64(extracted.pages)))
+                        Text(extracted.pages == 1 ? tr("1 página procesada") :
+                             String.localizedStringWithFormat(tr("%lld páginas procesadas"), Int64(extracted.pages)))
                     }
                     Section {
                         Picker(tr("Tipo de documento"), selection: $kind) {
@@ -202,9 +206,12 @@ struct ImportView: View {
                 let parser = self.parser
                 let parsed = await Task.detached(priority: .userInitiated) {
                     let detected = parser.parse(result.text, kind: nil, currency: currency)
-                    let otherKind: DocumentKind = detected.kind == .bill ? .receipt : .bill
-                    let other = parser.parse(result.text, kind: otherKind, currency: currency)
-                    return (detected.kind, [detected.kind: detected, otherKind: other])
+                    let bill = (detected.kind == .bill ? detected : parser.parse(result.text, kind: .bill, currency: currency))
+                        .addingModelEvidence(result.modelEvidence, sourceText: result.text, currency: currency)
+                    let receipt = (detected.kind == .receipt ? detected : parser.parse(result.text, kind: .receipt, currency: currency))
+                        .addingModelEvidence(result.modelEvidence, sourceText: result.text, currency: currency)
+                    let kind: DocumentKind = bill.firstDue.candidates.isEmpty ? detected.kind : .bill
+                    return (kind, [DocumentKind.bill: bill, .receipt: receipt])
                 }.value
                 try Task.checkCancellation()
                 capture = document
