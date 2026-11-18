@@ -1,0 +1,11 @@
+.build/
+.xtool/
+.swiftpm/
+.bsp/
+dist/
+*.xcodeproj/
+*.ipa
+*.mobileprovision
+*.p12
+.DS_Store
+/xtool/

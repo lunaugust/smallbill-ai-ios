@@ -1,0 +1,8 @@
+version: 1
+bundleID: com.smallbillai.ios
+infoPath: Support/Info.plist
+iconPath: Support/AppIcon.png
+product: SmallBillAI
+extensions:
+  - product: SmallBillShare
+    infoPath: Support/Share-Info.plist

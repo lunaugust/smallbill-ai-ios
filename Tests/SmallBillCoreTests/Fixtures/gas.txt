@@ -1,0 +1,8 @@
+ECOGAS
+Factura Nº 0001-00001234
+Fecha de emisión: 12/11/2026
+Período facturado: Octubre 2026
+Primer vencimiento: 24/11/2026
+Importe 1er vencimiento: $29.169,65
+Segundo vencimiento: 03/12/2026
+Importe 2do vencimiento: $30.250,00
