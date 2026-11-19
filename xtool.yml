@@ -6,3 +6,5 @@ product: SmallBillAI
 extensions:
   - product: SmallBillShare
     infoPath: Support/Share-Info.plist
+  - product: SmallBillAction
+    infoPath: Support/Action-Info.plist

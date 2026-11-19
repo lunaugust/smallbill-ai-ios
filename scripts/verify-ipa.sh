@@ -54,23 +54,44 @@ with ZipFile(sys.argv[1]) as archive:
     require(plist.get("MinimumOSVersion") == "17.0", "unexpected minimum OS")
     require(plist.get("NSCameraUsageDescription"), "missing camera permission description")
     require(root + "AppIcon.png" in names, "missing app icon")
-    require(root + "SmallBillAI_SmallBillAI.bundle/es.lproj/Localizable.strings" in names, "missing Spanish strings")
+    spanish = "SmallBillAI_SmallBillImport.bundle/es.lproj/Localizable.strings"
+    require(root + spanish in names, "missing app Spanish strings")
     require(not any("_CodeSignature/" in n or n.endswith(".mobileprovision") for n in names), "signed or provisioned bundle")
     executable(archive, root + plist["CFBundleExecutable"])
 
-    plugin = root + "PlugIns/SmallBillShare.appex/"
-    require(plugin + "Info.plist" in names, "missing Share extension bundle")
-    require(plugin + "SmallBillAI_SmallBillShare.bundle/es.lproj/Localizable.strings" in names, "missing Share extension Spanish strings")
-    extension = plistlib.loads(archive.read(plugin + "Info.plist"))
-    require(extension.get("CFBundleIdentifier") == plist["CFBundleIdentifier"] + ".SmallBillShare", "unexpected Share extension bundle ID")
-    require(extension.get("CFBundlePackageType") == "XPC!", "missing Share extension bundle type")
-    require(all(extension[key] == plist[key] for key in ("CFBundleShortVersionString", "CFBundleVersion", "MinimumOSVersion")), "app and Share extension versions differ")
-    registration = extension["NSExtension"]
-    require(registration.get("NSExtensionPointIdentifier") == "com.apple.share-services", "missing Share extension registration")
-    require(registration.get("NSExtensionPrincipalClass") == "SmallBillShareViewController", "unexpected Share extension controller")
-    predicate = registration["NSExtensionAttributes"]["NSExtensionActivationRule"]
-    require(all(kind in predicate for kind in ('UTI-CONFORMS-TO "public.image"', 'UTI-CONFORMS-TO "com.adobe.pdf"')), "Share extension activation rule must accept images and PDFs")
-    binary = executable(archive, plugin + extension["CFBundleExecutable"])
-    require(b"__objc_classlist" in binary and b"SmallBillShareViewController\0" in binary, "Share extension controller was stripped by the linker")
-print("Verified unsigned arm64 iOS 17 IPA with Spanish resources and an embedded image/PDF Share extension.")
+    registrations = {
+        "SmallBillShare": ("com.apple.share-services", "SmallBill AI"),
+        "SmallBillAction": ("com.apple.ui-services", "Importar en SmallBill"),
+    }
+    expected_plugins = {root + f"PlugIns/{name}.appex/Info.plist" for name in registrations}
+    require({n for n in names if n.startswith(root + "PlugIns/") and n.endswith(".appex/Info.plist")} == expected_plugins,
+            "expected exactly the Share and Action extension bundles")
+    activation = (
+        'extensionItems.@count == 1 AND SUBQUERY(extensionItems, $item, $item.attachments.@count == 1 AND '
+        'SUBQUERY($item.attachments, $attachment, ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "com.adobe.pdf" '
+        'OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.image").@count == 1).@count == 1'
+    )
+    for name, (point, title) in registrations.items():
+        plugin = root + f"PlugIns/{name}.appex/"
+        extension = plistlib.loads(archive.read(plugin + "Info.plist"))
+        require(extension.get("CFBundleIdentifier") == plist["CFBundleIdentifier"] + "." + name, f"{name} bundle ID")
+        require(extension.get("CFBundlePackageType") == "XPC!", f"{name} bundle type")
+        require(extension.get("CFBundleDisplayName") == title, f"{name} display name")
+        require(extension.get("CFBundleDevelopmentRegion") == "es", f"{name} development language")
+        require(all(extension.get(key) == plist[key] for key in ("CFBundleShortVersionString", "CFBundleVersion", "MinimumOSVersion")),
+                f"{name} app and extension versions differ")
+        registration = extension["NSExtension"]
+        controller = name + "ViewController"
+        require(registration.get("NSExtensionPointIdentifier") == point, f"{name} extension point")
+        require(registration.get("NSExtensionPrincipalClass") == controller, f"{name} principal class")
+        predicate = registration["NSExtensionAttributes"]["NSExtensionActivationRule"]
+        require(predicate == activation, f"{name} activation rule must accept one image or PDF")
+        require(plugin + spanish in names, f"missing {name} Spanish strings")
+        require(archive.read(plugin + spanish) == archive.read(root + spanish), f"{name} Spanish strings differ from app")
+        binary = executable(archive, plugin + extension["CFBundleExecutable"])
+        require(b"__objc_classlist" in binary and controller.encode() + b"\0" in binary,
+                f"{name} controller was stripped by the linker")
+        if name == "SmallBillAction":
+            require(extension.get("CFBundleSymbolName") == "doc.badge.plus", "unexpected Action extension symbol")
+print("Verified unsigned arm64 iOS 17 IPA with Spanish resources and embedded image/PDF Share and Action extensions.")
 PY

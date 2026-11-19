@@ -22,6 +22,17 @@ public struct SharedImportInbox: Sendable {
 
     #if os(iOS)
     public static func current(bundle: Bundle = .main) throws -> Self {
+        Self(directory: try groupContainer(bundle: bundle).appending(path: "SharedImports", directoryHint: .isDirectory))
+    }
+
+    package static func groupContainer(bundle: Bundle = .main) throws -> URL {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: try groupIdentifier(bundle: bundle)
+        ) else { throw SharedImportError.unavailable }
+        return container
+    }
+
+    package static func groupIdentifier(bundle: Bundle = .main) throws -> String {
         guard let bundleID = bundle.bundleIdentifier else { throw SharedImportError.unavailable }
         // iLoader appends the signing team to the app ID and provisions group.<signed app ID>.
         let parentID: String
@@ -31,10 +42,7 @@ public struct SharedImportInbox: Sendable {
         } else {
             parentID = bundleID
         }
-        guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group." + parentID
-        ) else { throw SharedImportError.unavailable }
-        return Self(directory: container.appending(path: "SharedImports", directoryHint: .isDirectory))
+        return "group." + parentID
     }
     #endif
 

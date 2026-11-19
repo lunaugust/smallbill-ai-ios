@@ -1,4 +1,5 @@
 #if os(iOS)
+import SmallBillImport
 import SmallBillCore
 import SwiftUI
 import UserNotifications
@@ -7,6 +8,7 @@ import UserNotifications
 struct SmallBillAIApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var delegate
     @State private var store: AppStore?
+    @State private var storageProblem: String?
 
     var body: some Scene {
         WindowGroup {
@@ -18,7 +20,7 @@ struct SmallBillAIApp: App {
                     ContentUnavailableView {
                         Label(tr("No se pudo abrir SmallBill AI"), systemImage: "externaldrive.badge.exclamationmark")
                     } description: {
-                        Text(tr("Revisá el espacio disponible en el iPhone y volvé a intentar."))
+                        Text(storageProblem ?? tr("Revisá el espacio disponible en el iPhone y volvé a intentar."))
                     } actions: {
                         Button(tr("Reintentar"), action: openStore)
                     }
@@ -30,7 +32,16 @@ struct SmallBillAIApp: App {
     }
 
     private func openStore() {
-        store = try? AppStore(repository: SwiftDataRepository())
+        do {
+            store = try AppStore(repository: SwiftDataRepository.openForApp())
+            storageProblem = nil
+        } catch SharedImportError.unavailable {
+            storageProblem = message(for: SharedImportError.unavailable)
+        } catch StorageError.busy {
+            storageProblem = message(for: StorageError.busy)
+        } catch {
+            storageProblem = tr("No pudimos abrir el registro. Revisá el espacio disponible y volvé a intentar.")
+        }
     }
 }
 
@@ -88,6 +99,7 @@ struct RootView: View {
     @State private var sheet: SheetRoute?
     @State private var expenseFilters = ExpenseFilters()
     @State private var missingBill = false
+    @State private var refreshProblem: String?
     @State private var sharedEntries = [SharedImportInbox.Entry]()
     @State private var seenShares = Set<UUID>()
     @State private var firstSharedEntry: SharedImportInbox.Entry?
@@ -156,11 +168,17 @@ struct RootView: View {
                 }
             }
         }
-        .onChange(of: phase, initial: true) {
+        .task(id: phase) {
             guard phase == .active else { return }
-            store.refreshReminders()
-            refreshSharedImports()
+            do {
+                try await store.reload()
+                store.refreshReminders()
+                refreshSharedImports()
+            } catch {
+                if !Task.isCancelled { refreshProblem = message(for: error) }
+            }
         }
+        .problemAlert($refreshProblem)
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in store.refreshReminders() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in store.refreshReminders() }
         .onChange(of: delegate.billID, initial: true) {

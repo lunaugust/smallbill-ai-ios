@@ -1,129 +1,9 @@
 #if os(iOS)
+import SmallBillImport
 import Foundation
 import Observation
 import SmallBillCore
-import SwiftData
 import UserNotifications
-
-// The Linux xtool SDK does not ship the SwiftData @Model compiler plug-in.
-final class LedgerRecord: PersistentModel {
-    var persistentBackingData: any BackingData<LedgerRecord>
-    private let observationRegistrar = ObservationRegistrar()
-
-    static var schemaMetadata: [Schema.PropertyMetadata] {
-        [
-            .init(name: "version", keypath: \LedgerRecord.version),
-            .init(name: "payload", keypath: \LedgerRecord.payload)
-        ]
-    }
-
-    var version: Int {
-        get {
-            observationRegistrar.access(self, keyPath: \.version)
-            return getValue(forKey: \.version)
-        }
-        set {
-            observationRegistrar.withMutation(of: self, keyPath: \.version) {
-                setValue(forKey: \.version, to: newValue)
-            }
-        }
-    }
-
-    var payload: Data {
-        get {
-            observationRegistrar.access(self, keyPath: \.payload)
-            return getValue(forKey: \.payload)
-        }
-        set {
-            observationRegistrar.withMutation(of: self, keyPath: \.payload) {
-                setValue(forKey: \.payload, to: newValue)
-            }
-        }
-    }
-
-    init(backingData: any BackingData<LedgerRecord>) {
-        persistentBackingData = backingData
-    }
-
-    convenience init(version: Int, payload: Data) {
-        self.init(backingData: Self.createBackingData())
-        self.version = version
-        self.payload = payload
-    }
-}
-
-enum StorageError: Error { case incompatible, multipleRecords }
-
-@MainActor
-protocol LedgerRepository {
-    func load() throws -> Ledger
-    func save(_ ledger: Ledger) throws
-    func attachmentURL(_ attachment: Attachment) -> URL
-    func write(_ data: Data, for attachment: Attachment) throws
-    func removeOrphans(keeping attachments: [Attachment]) throws
-}
-
-@MainActor
-final class SwiftDataRepository: LedgerRepository {
-    private let container: ModelContainer
-    private let attachments: URL
-    private var context: ModelContext { container.mainContext }
-
-    init() throws {
-        let files = FileManager.default
-        let support = try files.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let directory = support.appending(path: "SmallBillAI", directoryHint: .isDirectory)
-        try files.createDirectory(at: directory, withIntermediateDirectories: true,
-                                  attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-        attachments = directory.appending(path: "Attachments", directoryHint: .isDirectory)
-        try files.createDirectory(at: attachments, withIntermediateDirectories: true,
-                                  attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-        let schema = Schema([LedgerRecord.self])
-        let configuration = ModelConfiguration(schema: schema, url: directory.appending(path: "ledger.store"), cloudKitDatabase: .none)
-        container = try ModelContainer(for: schema, configurations: [configuration])
-        context.autosaveEnabled = false
-    }
-
-    func load() throws -> Ledger {
-        guard let record = try record() else { return Ledger() }
-        guard record.version == 1 else { throw StorageError.incompatible }
-        return try JSONDecoder().decode(Ledger.self, from: record.payload)
-    }
-
-    func save(_ ledger: Ledger) throws {
-        let data = try JSONEncoder().encode(ledger)
-        if let record = try record() { record.payload = data }
-        else { context.insert(LedgerRecord(version: 1, payload: data)) }
-        do { try context.save() }
-        catch {
-            context.rollback()
-            throw error
-        }
-    }
-
-    private func record() throws -> LedgerRecord? {
-        var request = FetchDescriptor<LedgerRecord>()
-        request.fetchLimit = 2
-        let records = try context.fetch(request)
-        guard records.count <= 1 else { throw StorageError.multipleRecords }
-        return records.first
-    }
-
-    func attachmentURL(_ attachment: Attachment) -> URL { attachments.appending(path: attachment.path) }
-
-    func write(_ data: Data, for attachment: Attachment) throws {
-        try data.write(to: attachmentURL(attachment), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    }
-
-    func removeOrphans(keeping attachments: [Attachment]) throws {
-        let keep = Set(attachments.map(\.path))
-        let files = FileManager.default
-        for file in try files.contentsOfDirectory(at: self.attachments, includingPropertiesForKeys: nil)
-            where !keep.contains(file.lastPathComponent) {
-            try files.removeItem(at: file)
-        }
-    }
-}
 
 @MainActor
 protocol ReminderScheduling {
@@ -184,7 +64,10 @@ struct LocalNotifications: ReminderScheduling {
 final class AppStore {
     private(set) var ledger: Ledger
     var currency: Currency {
-        didSet { defaults.set(currency.rawValue, forKey: "currency") }
+        didSet {
+            defaults.set(currency.rawValue, forKey: "currency")
+            repository.preferredCurrency = currency
+        }
     }
     var reminders: ReminderSettings {
         didSet {
@@ -198,35 +81,39 @@ final class AppStore {
     private(set) var attachmentCleanupError = false
     private var needsReconciliation = false
     private var isReconciling = false
-    private let repository: any LedgerRepository
+    private let repository: SwiftDataRepository
     private let notifications: any ReminderScheduling
     private let defaults: UserDefaults
 
-    init(repository: any LedgerRepository, notifications: any ReminderScheduling = LocalNotifications(), defaults: UserDefaults = .standard) throws {
+    init(repository: SwiftDataRepository, notifications: any ReminderScheduling = LocalNotifications(), defaults: UserDefaults = .standard) throws {
         self.repository = repository
         self.notifications = notifications
         self.defaults = defaults
         ledger = try repository.load()
         currency = Currency(rawValue: defaults.string(forKey: "currency") ?? "") ?? .ars
         reminders = defaults.data(forKey: "reminders").flatMap { try? JSONDecoder().decode(ReminderSettings.self, from: $0) } ?? ReminderSettings()
-        cleanAttachments()
+        repository.preferredCurrency = currency
     }
 
     var canNotify: Bool { [.authorized, .provisional, .ephemeral].contains(authorization) }
 
     func change(_ operation: (inout Ledger) throws -> Void, file: (Attachment, Data)? = nil) throws {
-        var next = ledger
-        try operation(&next)
-        next.pruneAttachments()
-        if let file { try repository.write(file.1, for: file.0) }
-        do { try repository.save(next) }
-        catch {
-            cleanAttachments()
-            throw error
-        }
-        ledger = next
-        cleanAttachments()
+        let result = try repository.change(operation, file: file)
+        ledger = result.ledger
+        attachmentCleanupError = result.cleanupFailed
         refreshReminders()
+    }
+
+    func reload() async throws {
+        // The Action may still be finishing when the app becomes active.
+        for attempt in 0..<10 {
+            do {
+                ledger = try repository.load()
+                return
+            } catch StorageError.busy where attempt < 9 {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
     }
 
     func readAttachment(_ id: UUID) async throws -> (Data, Bool) {
@@ -278,13 +165,5 @@ final class AppStore {
         }
     }
 
-    private func cleanAttachments() {
-        do {
-            try repository.removeOrphans(keeping: ledger.attachments)
-            attachmentCleanupError = false
-        } catch {
-            attachmentCleanupError = true
-        }
-    }
 }
 #endif
