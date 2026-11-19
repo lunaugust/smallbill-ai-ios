@@ -10,8 +10,10 @@
 | Foundation Models linkage | The app and both extensions weak-link Foundation Models. The app and the Action gate text input on iOS 26 and image input on iOS 27. |
 
 **Artifact** [SmallBillAI-unsigned.ipa](dist/SmallBillAI-unsigned.ipa)  
-**SHA-256** `7be0dfde4a2c60178dec4d9a344f5da686283aa3254627b82a0554920a07b63b`
+**SHA-256** `dc9216c39bd8382d197d7d534482e31729dcab2fb94c5fdb1fe9bcc744598201`
 
 ## Signed iPhone verification
 
-No signed iPhone checks ran. xtool detected no available USB device and had no authenticated signing session. The [iPhone test checklist](README.md#iphone-test-checklist) covers setup, both share-sheet entry points, airplane-mode saves, cancellation, duplicate imports, draft preservation, migration, reminders, VoiceOver, and Dynamic Type.
+On iOS 27.2.1, build 3 crashed during first-launch ledger setup when the SwiftData adapter initialized a new record through its property setters. Build 4 initializes the record's backing data directly.
+
+Signed launch of build 4 is pending. The iPhone was visible over USB, and xtool had no authenticated signing session. The [iPhone test checklist](README.md#iphone-test-checklist) covers setup, both share-sheet entry points, airplane-mode saves, cancellation, duplicate imports, draft preservation, migration, reminders, VoiceOver, and Dynamic Type.

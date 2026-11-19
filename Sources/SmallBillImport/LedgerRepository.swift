@@ -47,9 +47,11 @@ final class LedgerRecord: PersistentModel {
     }
 
     convenience init(version: Int, payload: Data) {
-        self.init(backingData: Self.createBackingData())
-        self.version = version
-        self.payload = payload
+        let backingData: any BackingData<LedgerRecord> = Self.createBackingData()
+        // Match the @Model initialization path before the record belongs to a ModelContext.
+        backingData.setValue(forKey: \LedgerRecord.version, to: version)
+        backingData.setValue(forKey: \LedgerRecord.payload, to: payload)
+        self.init(backingData: backingData)
     }
 }
 
