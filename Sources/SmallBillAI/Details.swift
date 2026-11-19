@@ -15,23 +15,30 @@ struct BillDetail: View {
 
     var body: some View {
         if let bill = store.ledger.bills.first(where: { $0.id == id }) {
+            let status = bill.status(on: LocalDate())
             Form {
                 Section {
-                    BillRow(bill: bill)
-                    if bill.status(on: LocalDate()) == .overdue {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(bill.provider).font(.title2.bold())
+                        BillStatusLabel(status: status)
+                    }
+                    .accessibilityElement(children: .combine)
+                    let original = bill.isPaid || status == .overdue
+                    LedgerLine(title: original ? tr("Importe original") : tr("Importe a pagar"), value: bill.amount.formatted)
+                    if let due = bill.firstDue {
+                        LabeledContent(tr("Primer vencimiento"), value: due.formatted)
+                    }
+                    if let due = bill.secondDue {
+                        LabeledContent(tr("Segundo vencimiento"), value: due.formatted)
+                        LedgerLine(title: tr("Importe del segundo vencimiento"),
+                                   value: bill.secondAmount?.formatted ?? tr("Sin confirmar"))
+                    }
+                    if status == .overdue {
                         Notice(text: tr("Pasó el primer vencimiento. Revisá el segundo importe o consultá al proveedor antes de pagar."))
                     }
                     if bill.firstDue == nil, !bill.isPaid {
                         Notice(text: tr("Sin fecha confirmada. Esta factura no tendrá recordatorios."))
                     }
-                    if let category = store.ledger.categories.first(where: { $0.id == bill.categoryID }) {
-                        LabeledContent(tr("Categoría"), value: category.name)
-                    }
-                    if let issue = bill.issueDate { LabeledContent(tr("Fecha de emisión"), value: issue.formatted) }
-                    if !bill.period.isEmpty { LabeledContent(tr("Período facturado"), value: bill.period) }
-                    if !bill.invoiceNumber.isEmpty { LabeledContent(tr("Número de factura"), value: bill.invoiceNumber) }
-                    if !bill.reference.isEmpty { LabeledContent(tr("Referencia de pago"), value: bill.reference) }
-                    if !bill.notes.isEmpty { LabeledContent(tr("Notas"), value: bill.notes) }
                 }
                 Section(tr("Pago")) {
                     if let payment = bill.payment {
@@ -42,6 +49,16 @@ struct BillDetail: View {
                     } else {
                         Button(tr("Marcar como pagada"), systemImage: "checkmark.circle") { pay = true }
                     }
+                }
+                Section(tr("Datos de la factura")) {
+                    if let category = store.ledger.categories.first(where: { $0.id == bill.categoryID }) {
+                        LabeledContent(tr("Categoría"), value: category.name)
+                    }
+                    if let issue = bill.issueDate { LabeledContent(tr("Fecha de emisión"), value: issue.formatted) }
+                    if !bill.period.isEmpty { LabeledContent(tr("Período facturado"), value: bill.period) }
+                    if !bill.invoiceNumber.isEmpty { LabeledContent(tr("Número de factura"), value: bill.invoiceNumber) }
+                    if !bill.reference.isEmpty { LabeledContent(tr("Referencia de pago"), value: bill.reference) }
+                    if !bill.notes.isEmpty { LabeledContent(tr("Notas"), value: bill.notes) }
                 }
                 if !bill.isPaid {
                     Section(tr("Recordatorios")) {
@@ -117,8 +134,9 @@ private struct PaymentEditor: View {
     var body: some View {
         Form {
             DatePicker(tr("Fecha de pago"), selection: $date, in: ...Date.now, displayedComponents: .date)
-            AmountField(title: tr("Importe pagado (opcional)"), amount: $amount)
-            if let due = bill.firstDue, LocalDate(date) > due {
+            let amountTitle = latePayment ? tr("Importe pagado") : tr("Importe pagado (opcional)")
+            AmountField(title: amountTitle + " · " + bill.amount.currency.rawValue, amount: $amount)
+            if latePayment {
                 Notice(text: tr("Pasó el primer vencimiento. Ingresá el importe que pagaste."))
                 if let second = bill.secondAmount, let secondDue = bill.secondDue, LocalDate(date) <= secondDue {
                     Button(tr("Usar importe del segundo vencimiento") + " · " + second.formatted) {
@@ -138,6 +156,8 @@ private struct PaymentEditor: View {
         .problemAlert($problem)
     }
 
+    private var latePayment: Bool { bill.firstDue.map { LocalDate(date) > $0 } ?? false }
+
     private func pay() {
         do {
             var actual: Int64?
@@ -146,7 +166,7 @@ private struct PaymentEditor: View {
                 guard value.currency == bill.amount.currency else { throw LedgerError.currency }
                 actual = value.minor
             }
-            if actual == nil, let due = bill.firstDue, LocalDate(date) > due {
+            if actual == nil, latePayment {
                 problem = tr("Pasó el primer vencimiento. Ingresá el importe que pagaste.")
                 return
             }

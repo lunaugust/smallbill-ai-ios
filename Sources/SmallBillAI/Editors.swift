@@ -107,6 +107,19 @@ struct RecordEditor: View {
         Form {
             if let review {
                 Section {
+                    DisclosureGroup(isExpanded: $showsOriginal) {
+                        if showsOriginal {
+                            if review.extracted.isPDF {
+                                Text(review.extracted.pages == 1 ? tr("1 página procesada") :
+                                     String.localizedStringWithFormat(tr("%lld páginas procesadas"), Int64(review.extracted.pages)))
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            DocumentPreview(data: review.capture.data, isPDF: review.extracted.isPDF)
+                        }
+                    } label: {
+                        Label(tr("Documento original"), systemImage: "doc.text")
+                    }
                     if onChangeKind != nil {
                         Picker(tr("Tipo de documento"), selection: Binding(get: { kind }, set: {
                             if $0 != kind { changeKindPrompt = true }
@@ -120,19 +133,6 @@ struct RecordEditor: View {
                         } message: {
                             Text(tr("Al cambiar el tipo de documento, se perderán los cambios que hiciste en esta revisión."))
                         }
-                    }
-                    DisclosureGroup(isExpanded: $showsOriginal) {
-                        if showsOriginal {
-                            if review.extracted.isPDF {
-                                Text(review.extracted.pages == 1 ? tr("1 página procesada") :
-                                     String.localizedStringWithFormat(tr("%lld páginas procesadas"), Int64(review.extracted.pages)))
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                            DocumentPreview(data: review.capture.data, isPDF: review.extracted.isPDF)
-                        }
-                    } label: {
-                        Label(tr("Documento original"), systemImage: "doc.text")
                     }
                     let usedModel = !review.extracted.modelEvidence.isEmpty
                     Label(usedModel ? tr("Análisis local con Apple Intelligence") : tr("Lectura local del documento"),
@@ -158,7 +158,7 @@ struct RecordEditor: View {
                 .disabled(bill?.isPaid == true)
                 AmountField(title: isBill ? tr("Importe a pagar") : tr("Importe"), amount: $amount)
                 if let draft = review?.draft {
-                    CandidateMenu(title: tr("Importe"), field: draft.amount, display: \.formatted) {
+                    CandidateMenu(title: isBill ? tr("Importe a pagar") : tr("Importe"), field: draft.amount, display: \.formatted) {
                         currency = $0.currency
                         amount = $0.entryText
                     }
@@ -259,7 +259,8 @@ struct RecordEditor: View {
                 Section(tr("Pago")) {
                     DatePicker(tr("Fecha de pago"), selection: Binding(get: { paymentDate?.date() ?? paidDate.date() },
                                set: { paymentDate = LocalDate($0) }), displayedComponents: .date)
-                    AmountField(title: tr("Importe pagado (opcional)"), amount: $actualAmount)
+                    AmountField(title: firstDue.map { paidDate > $0 } == true ? tr("Importe pagado") : tr("Importe pagado (opcional)"),
+                                amount: $actualAmount)
                 }
             }
         }
@@ -301,6 +302,10 @@ struct RecordEditor: View {
                 next.includeInSpending = includeInSpending
                 if let review { next.source = review.capture.source }
                 if let paymentDate {
+                    if let firstDue, paymentDate > firstDue, actualAmount.trimmed.isEmpty {
+                        problem = tr("Pasó el primer vencimiento. Ingresá el importe que pagaste.")
+                        return
+                    }
                     next.payment?.date = paymentDate
                     next.payment?.actualMinor = actualAmount.trimmed.isEmpty ? nil : try enteredMoney(actualAmount).minor
                 }
@@ -368,7 +373,8 @@ private struct CandidateMenu<Value: Hashable & Sendable>: View {
             } label: {
                 Label((field.suggested == nil ? tr("Revisar") : tr("Sugerido")) + " · " + title,
                       systemImage: "text.magnifyingglass")
-                    .font(.footnote)
+                    .font(.body)
+                    .frame(minHeight: 44)
             }
         }
     }

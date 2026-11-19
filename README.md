@@ -1,6 +1,6 @@
 # SmallBill AI
 
-SmallBill AI is an offline SwiftUI app for iPhone on iOS 17 or later. It tracks bills and paid expenses in Argentine Spanish. Import a bill or ticket from the camera, Photos, or Files, then review the suggested fields alongside the original. The monthly dashboard keeps paid spending, pending obligations, and ARS and USD totals separate.
+SmallBill AI is an offline SwiftUI app for iPhone on iOS 17 or later. It tracks bills and paid expenses in Argentine Spanish. Import a bill or ticket from the camera, Photos, or Files, then review the suggested fields alongside the original. Inicio shows overdue bills and the next confirmed deadline for the selected currency. The month selector under **Resumen del mes** controls paid spending, pending obligations, paid bills, and the category breakdown.
 
 ## Build on Linux
 
@@ -36,7 +36,7 @@ On macOS, run `xtool dev generate-xcode-project` and open the generated project 
 2. SmallBill AI prepares the document as soon as you select it in the Share sheet. When it’s ready, tap **Listo** and open the app. If there is one newly shared document, it opens for processing. If there are several, choose one in **Documentos compartidos**.
 3. Review opens automatically after processing. Check the fields and open **Documento original** to compare. Change **Tipo de documento** if needed, then tap **Guardar** to confirm the reviewed data.
 
-Share one file at a time, up to 20 MB. The 10-page PDF import limit also applies. Closing review keeps the file in **Documentos compartidos**, accessible from the tray button on **Inicio**. Swipe a file to delete it. Saving a reviewed record removes its temporary inbox copy.
+Share one file at a time, up to 20 MB. The 10-page PDF import limit also applies. Closing review keeps the file in **Documentos compartidos**, accessible from the counted inbox row on **Inicio**. Swipe a file to delete it. Saving a reviewed record removes its temporary inbox copy.
 
 ## On-device document analysis
 
@@ -52,17 +52,18 @@ All documents here are synthetic. Use the [two-page gas PDF](output/pdf/ecogas-p
 
 | Flow | Verify |
 | --- | --- |
+| Inicio and navigation | Start with an empty ledger and import from **Importar tu primera factura**. Confirm the three tabs and open **Ajustes** from the gear on Inicio. With synthetic bills overdue, due today, due later, paid, and undated, check the overdue original total, the featured deadline, up to eight distinct upcoming bills, and the undated disclosure. Change the month and confirm only **Resumen del mes** changes. Switch currency and verify both deadlines and totals. Expand **Gastos por categoría**, then mark the featured bill paid and verify it leaves the list and contributes to paid spending exactly once when included. |
 | Gas bill | From **Inicio**, tap **Importar documento**, then choose the two-page PDF from Files. Verify that review opens automatically as a factura and that **Documento original** opens. Review Ecogas, Suministros, ARS 29.169,65, first due 24/11/2026 and second due 03/12/2026 for ARS 30.250,00. Verify the issue date is 12/11/2026. Tap **Guardar** and verify the invoice is pending. |
 | Other utilities | Use `epec.png` for a single deadline, `agua.png` for an invoice without a due date, `internet.png` for USD and an unknown second amount, and `metrogas.png` for conflicting totals. Check that the amount conflicts and missing dates require review. |
 | Share sheet | Share the two-page synthetic PDF from Files and a screenshot or image from Photos. Confirm SmallBill AI appears in the apps row or under More. Verify the app opens the document on foreground, OCR runs, cancel keeps the pending copy, save clears it, and reopening the stored original works. Test once with the app closed and once with an existing draft open. |
 | Apple Intelligence | With the model ready, share a bill and confirm the review screen shows **Análisis local con Apple Intelligence**. Check that a tax authorization date such as CESP does not populate the payment deadline. Repeat with Apple Intelligence disabled and confirm review still opens. |
 | Receipts | Scan `supermercado.png` and `cafeteria.png`. Try importing from **Inicio** and from **Gastos**. Check purchase date and amount review, change the document type and back before editing, then save each as a paid expense. |
-| Manual entry and retention | Create and edit manual bills, expenses, and a custom category. Relaunch. Search and filter by month, category, and currency. Verify ARS and USD totals separately. |
+| Manual entry and retention | Create and edit manual bills, expenses, and a custom category. Relaunch. In **Gastos → Filtros**, combine month, category, and currency. Check the selections above the results, search, and use **Quitar filtros** to reset. Verify ARS and USD totals separately. |
 | Duplicate import | Reimport the exact gas PDF. The duplicate prompt offers to open the existing bill. Cancel and verify only one bill exists. |
 | Permissions and reminders | Test permission deferred, allowed, denied, and revoked after authorization. Use a future first deadline and eligible local times, including today and tomorrow. Check the default 3/1/0 offsets, past-time skipping, due-date edits, foreground/background delivery, and opening the relevant bill from a notification. |
 | Payment | Mark the bill paid with a chosen date. Verify the linked expense appears once and reminders are canceled. Relaunch, edit the payment, revert to pending, then verify both delete options. |
 | Offline and errors | Repeat manual entry, OCR, save, and reminders in airplane mode with locally available documents. Try a corrupt PDF, a password-protected PDF, and an oversized file. Check the manual fallback with camera access denied. |
-| Display and deletion | Try VoiceOver, large Dynamic Type, dark mode, and a small iPhone. Use **Ajustes → Borrar todos los datos** and verify the ledger, documents, and reminders are cleared. |
+| Display and deletion | On iOS 26 or later, scroll through the native glass bars and check the import button. Repeat navigation on iOS 17. Verify light and dark appearances, the smallest supported width, VoiceOver reading order, the largest Dynamic Type size, Increase Contrast, Reduce Transparency, and Reduce Motion. Use **Inicio → Ajustes → Borrar todos los datos** and verify the ledger, documents, and reminders are cleared. |
 
 ## Source layout
 

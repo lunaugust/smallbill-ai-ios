@@ -25,7 +25,6 @@ struct SmallBillAIApp: App {
                 }
             }
             .environment(\.locale, Locale(identifier: "es_AR"))
-            .tint(Color(red: 0.02, green: 0.48, blue: 0.41))
             .task { if store == nil { openStore() } }
         }
     }
@@ -64,6 +63,7 @@ enum SheetRoute: Identifiable {
     case importAnyDocument
     case importDocument(DocumentKind)
     case sharedInbox
+    case expenseFilters
     case manualExpense
 
     var id: String {
@@ -71,13 +71,14 @@ enum SheetRoute: Identifiable {
         case .importAnyDocument: "import"
         case .importDocument(let kind): kind.rawValue
         case .sharedInbox: "shared-inbox"
+        case .expenseFilters: "expense-filters"
         case .manualExpense: "manual-expense"
         }
     }
 }
 
 struct RootView: View {
-    private enum Tab: Hashable { case home, bills, expenses, settings }
+    private enum Tab: Hashable { case home, bills, expenses }
 
     @Environment(AppStore.self) private var store
     @Environment(\.scenePhase) private var phase
@@ -85,6 +86,7 @@ struct RootView: View {
     @State private var tab = Tab.home
     @State private var billsPath = [RecordRoute]()
     @State private var sheet: SheetRoute?
+    @State private var expenseFilters = ExpenseFilters()
     @State private var missingBill = false
     @State private var sharedEntries = [SharedImportInbox.Entry]()
     @State private var seenShares = Set<UUID>()
@@ -93,16 +95,30 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $tab) {
             NavigationStack {
-                HomeView { sheet = $0 }
-                    .toolbar {
-                        if !sharedEntries.isEmpty {
-                            Button(tr("Documentos compartidos"), systemImage: "tray.and.arrow.down") {
-                                firstSharedEntry = nil
-                                sheet = .sharedInbox
+                HomeView(sharedCount: sharedEntries.count) { route in
+                    if case .sharedInbox = route { firstSharedEntry = nil }
+                    sheet = route
+                }
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        NavigationLink {
+                            SettingsView {
+                                expenseFilters = ExpenseFilters()
+                                refreshSharedImports(presentNew: false)
                             }
+                        } label: {
+                            Label(tr("Ajustes"), systemImage: "gearshape")
                         }
                     }
-                    .recordDestinations()
+                    ToolbarItem(placement: .topBarTrailing) {
+                        if #available(iOS 26, *) {
+                            importButton.buttonStyle(.glassProminent)
+                        } else {
+                            importButton
+                        }
+                    }
+                }
+                .recordDestinations()
             }
             .tabItem { Label(tr("Inicio"), systemImage: "house") }
             .tag(Tab.home)
@@ -115,15 +131,11 @@ struct RootView: View {
             .tag(Tab.bills)
 
             NavigationStack {
-                ExpensesView { sheet = $0 }
+                ExpensesView(open: { sheet = $0 }, filters: $expenseFilters)
                     .recordDestinations()
             }
             .tabItem { Label(tr("Gastos"), systemImage: "creditcard") }
             .tag(Tab.expenses)
-
-            NavigationStack { SettingsView(onDeleteAll: { refreshSharedImports(presentNew: false) }) }
-                .tabItem { Label(tr("Ajustes"), systemImage: "gearshape") }
-                .tag(Tab.settings)
         }
         .sheet(item: $sheet, onDismiss: { refreshSharedImports() }) { route in
             NavigationStack {
@@ -137,6 +149,8 @@ struct RootView: View {
                 case .sharedInbox:
                     SharedInboxView(entries: $sharedEntries, initialEntry: firstSharedEntry)
                         .recordDestinations()
+                case .expenseFilters:
+                    ExpenseFiltersView(filters: $expenseFilters)
                 case .manualExpense:
                     ExpenseEditor(currency: store.currency)
                 }
@@ -160,6 +174,11 @@ struct RootView: View {
         .alert(tr("La factura ya no está disponible"), isPresented: $missingBill) {
             Button(tr("Aceptar"), role: .cancel) {}
         }
+    }
+
+    private var importButton: some View {
+        Button(tr("Importar documento"), systemImage: "doc.badge.plus") { sheet = .importAnyDocument }
+            .tint(.ledgerAccent)
     }
 
     private func refreshSharedImports(presentNew: Bool = true) {
