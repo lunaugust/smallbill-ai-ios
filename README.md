@@ -73,8 +73,8 @@ All documents here are synthetic. Use the [two-page gas PDF](output/pdf/ecogas-p
 
 - `Sources/SmallBillCore` contains Foundation-only models, parsing, categorization, reporting, and reminder planning.
 - `Sources/SmallBillAI` contains the main app, including camera capture, navigation, and local notifications.
-- `Sources/SmallBillImport` shares extraction, attachment reading, review, Spanish localization, and the SwiftData repository.
+- `Sources/SmallBillImport` shares extraction, attachment reading, review, Spanish localization, and the shared ledger repository.
 - `Sources/SmallBillAction` contains the iOS Action extension for review and save in the share sheet.
 - `Sources/SmallBillShare` contains the iOS Share extension. It copies the original to the local App Group inbox for the app to process.
 - `Tests/SmallBillCoreTests` contains Swift Testing coverage runnable on Linux.
-- [Implementation decisions](DECISIONS.md) describes the SwiftData model and document and reminder behavior.
+- [Implementation decisions](DECISIONS.md) describes ledger storage, document handling, and reminders.

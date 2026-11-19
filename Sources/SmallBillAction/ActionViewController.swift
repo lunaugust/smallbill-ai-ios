@@ -17,7 +17,7 @@ final class ActionViewController: UIViewController {
 
 private struct ActionImportView: View {
     private struct Review {
-        let repository: SwiftDataRepository
+        let repository: SharedLedgerRepository
         let ledger: Ledger
         let currency: Currency
         let analysis: ImportAnalysis
@@ -76,7 +76,7 @@ private struct ActionImportView: View {
         total = 0
         let attempt = retry
         do {
-            let repository = try SwiftDataRepository.openForAction()
+            let repository = try SharedLedgerRepository.openForAction()
             let ledger = try repository.load()
             let currency = repository.preferredCurrency
             let document = try await load()

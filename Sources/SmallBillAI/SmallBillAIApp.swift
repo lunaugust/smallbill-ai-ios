@@ -33,7 +33,7 @@ struct SmallBillAIApp: App {
 
     private func openStore() {
         do {
-            store = try AppStore(repository: SwiftDataRepository.openForApp())
+            store = try AppStore(repository: SharedLedgerRepository.openForApp())
             storageProblem = nil
         } catch SharedImportError.unavailable {
             storageProblem = message(for: SharedImportError.unavailable)

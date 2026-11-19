@@ -2,69 +2,20 @@
 import CryptoKit
 import Darwin
 import Foundation
-import Observation
 import SmallBillCore
-import SwiftData
-
-// The Linux xtool SDK does not ship the SwiftData @Model compiler plug-in.
-final class LedgerRecord: PersistentModel {
-    var persistentBackingData: any BackingData<LedgerRecord>
-    private let observationRegistrar = ObservationRegistrar()
-
-    static var schemaMetadata: [Schema.PropertyMetadata] {
-        [
-            .init(name: "version", keypath: \LedgerRecord.version),
-            .init(name: "payload", keypath: \LedgerRecord.payload)
-        ]
-    }
-
-    var version: Int {
-        get {
-            observationRegistrar.access(self, keyPath: \.version)
-            return getValue(forKey: \.version)
-        }
-        set {
-            observationRegistrar.withMutation(of: self, keyPath: \.version) {
-                setValue(forKey: \.version, to: newValue)
-            }
-        }
-    }
-
-    var payload: Data {
-        get {
-            observationRegistrar.access(self, keyPath: \.payload)
-            return getValue(forKey: \.payload)
-        }
-        set {
-            observationRegistrar.withMutation(of: self, keyPath: \.payload) {
-                setValue(forKey: \.payload, to: newValue)
-            }
-        }
-    }
-
-    init(backingData: any BackingData<LedgerRecord>) {
-        persistentBackingData = backingData
-    }
-
-    convenience init(version: Int, payload: Data) {
-        let backingData: any BackingData<LedgerRecord> = Self.createBackingData()
-        // Match the @Model initialization path before the record belongs to a ModelContext.
-        backingData.setValue(forKey: \LedgerRecord.version, to: version)
-        backingData.setValue(forKey: \LedgerRecord.payload, to: payload)
-        self.init(backingData: backingData)
-    }
-}
 
 package enum StorageError: Error {
-    case incompatible, multipleRecords, notReady, busy, migrationVerification
+    case notReady, busy, migrationVerification
 }
 
 @MainActor
-package struct SwiftDataRepository {
+package struct SharedLedgerRepository {
     private let directory: URL
     private let sharedDefaults: UserDefaults?
     private var attachments: URL { directory.appending(path: "Attachments", directoryHint: .isDirectory) }
-    private var ready: URL { directory.appending(path: "Ready-v1") }
+    private var ready: URL { directory.appending(path: "Ready-v2") }
+    private var legacyReady: URL { directory.appending(path: "Ready-v1") }
+    private var ledgerFile: LedgerFile { LedgerFile(url: directory.appending(path: "ledger-v1.json")) }
     private static let protection: [FileAttributeKey: Any] = [
         .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication
     ]
@@ -93,7 +44,7 @@ package struct SwiftDataRepository {
 
     package func load() throws -> Ledger {
         try requireReady()
-        return try withLock { try LedgerSession(directory: directory).load(requireRecord: true) }
+        return try withLock { try ledgerFile.load() }
     }
 
     @discardableResult
@@ -102,11 +53,10 @@ package struct SwiftDataRepository {
     ) throws -> (ledger: Ledger, cleanupFailed: Bool) {
         try requireReady()
         return try withLock {
-            let session = try LedgerSession(directory: directory)
-            var ledger = try session.load(requireRecord: true)
+            var ledger = try ledgerFile.load()
             try ledger.commitChange(change, writeOriginal: {
                 if let (attachment, data) = file { try write(data, for: attachment) }
-            }, commit: session.save)
+            }, commit: ledgerFile.save)
             // A process can exit between staging an original and committing the record.
             // Remove orphaned files only after confirming the current committed references.
             do {
@@ -152,35 +102,53 @@ package struct SwiftDataRepository {
                 try files.createDirectory(at: attachments, withIntermediateDirectories: true, attributes: Self.protection)
                 try initialize(from: legacy)
             }
-            let ledger = try LedgerSession(directory: directory).load(requireRecord: true)
-            // If removal is interrupted, the next app launch can finish it.
+            let ledger = try ledgerFile.load()
+            // Readiness is published after verification. Cleanup can be retried on launch.
             try? files.removeItem(at: legacy)
+            for name in ["ledger.store", "ledger.store-shm", "ledger.store-wal", "Ready-v1"] {
+                try? files.removeItem(at: directory.appending(path: name))
+            }
             try? removeOrphans(keeping: ledger.attachments)
         }
     }
 
     private func initialize(from legacy: URL) throws {
-        let legacyStore = legacy.appending(path: "ledger.store")
-        let source = FileManager.default.fileExists(atPath: legacyStore.path)
-            ? try LedgerSession(directory: legacy).load() : Ledger()
+        let files = FileManager.default
+        let source: Ledger
+        let originals: URL
+        if files.fileExists(atPath: legacyReady.path) {
+            guard let saved = try LegacyLedgerReader.load(from: directory.appending(path: "ledger.store")) else {
+                throw StorageError.migrationVerification
+            }
+            source = saved
+            originals = attachments
+        } else {
+            // The shared SQLite store was never writable by either UI before Ready-v1.
+            // A failed setup may have left one behind, while the private store is intact.
+            let legacyStore = legacy.appending(path: "ledger.store")
+            source = files.fileExists(atPath: legacyStore.path)
+                ? try LegacyLedgerReader.load(from: legacyStore) ?? Ledger() : Ledger()
+            originals = legacy.appending(path: "Attachments", directoryHint: .isDirectory)
+        }
         let known = Set(source.attachments.map(\.id))
         let references = source.bills.compactMap(\.attachmentID) + source.expenses.compactMap(\.attachmentID)
         guard known.count == source.attachments.count, references.allSatisfy(known.contains) else {
             throw StorageError.migrationVerification
         }
 
-        let originals = legacy.appending(path: "Attachments", directoryHint: .isDirectory)
         for attachment in source.attachments {
-            let data = try SharedImportInbox.read(originals.appending(path: attachment.path))
+            let original = originals.appending(path: attachment.path)
+            let destination = attachmentURL(attachment)
+            let data = try SharedImportInbox.read(original)
             guard data.count == attachment.size else { throw StorageError.migrationVerification }
-            try write(data, for: attachment)
-            let saved = try SharedImportInbox.read(attachmentURL(attachment))
+            if original != destination { try write(data, for: attachment) }
+            let saved = try SharedImportInbox.read(destination)
             let hash = SHA256.hash(data: saved).map { String(format: "%02x", $0) }.joined()
             guard saved == data, hash == attachment.sha256 else { throw StorageError.migrationVerification }
         }
 
-        try LedgerSession(directory: directory).save(source)
-        let saved = try LedgerSession(directory: directory).load(requireRecord: true)
+        try ledgerFile.save(source)
+        let saved = try ledgerFile.load()
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         guard try encoder.encode(source) == encoder.encode(saved) else { throw StorageError.migrationVerification }
@@ -194,48 +162,6 @@ package struct SwiftDataRepository {
             where !keep.contains(file.lastPathComponent) {
             try files.removeItem(at: file)
         }
-    }
-}
-
-// Each lock holder creates a fresh container and context to avoid process-local SwiftData caches.
-@MainActor
-private final class LedgerSession {
-    private let container: ModelContainer
-    private var context: ModelContext { container.mainContext }
-
-    init(directory: URL) throws {
-        let schema = Schema([LedgerRecord.self])
-        let configuration = ModelConfiguration(schema: schema, url: directory.appending(path: "ledger.store"), cloudKitDatabase: .none)
-        container = try ModelContainer(for: schema, configurations: [configuration])
-        context.autosaveEnabled = false
-    }
-
-    func load(requireRecord: Bool = false) throws -> Ledger {
-        guard let record = try record() else {
-            if requireRecord { throw StorageError.incompatible }
-            return Ledger()
-        }
-        guard record.version == 1 else { throw StorageError.incompatible }
-        return try JSONDecoder().decode(Ledger.self, from: record.payload)
-    }
-
-    func save(_ ledger: Ledger) throws {
-        let data = try JSONEncoder().encode(ledger)
-        if let record = try record() { record.payload = data }
-        else { context.insert(LedgerRecord(version: 1, payload: data)) }
-        do { try context.save() }
-        catch {
-            context.rollback()
-            throw error
-        }
-    }
-
-    private func record() throws -> LedgerRecord? {
-        var request = FetchDescriptor<LedgerRecord>()
-        request.fetchLimit = 2
-        let records = try context.fetch(request)
-        guard records.count <= 1 else { throw StorageError.multipleRecords }
-        return records.first
     }
 }
 #endif

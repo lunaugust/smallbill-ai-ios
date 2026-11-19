@@ -81,11 +81,11 @@ final class AppStore {
     private(set) var attachmentCleanupError = false
     private var needsReconciliation = false
     private var isReconciling = false
-    private let repository: SwiftDataRepository
+    private let repository: SharedLedgerRepository
     private let notifications: any ReminderScheduling
     private let defaults: UserDefaults
 
-    init(repository: SwiftDataRepository, notifications: any ReminderScheduling = LocalNotifications(), defaults: UserDefaults = .standard) throws {
+    init(repository: SharedLedgerRepository, notifications: any ReminderScheduling = LocalNotifications(), defaults: UserDefaults = .standard) throws {
         self.repository = repository
         self.notifications = notifications
         self.defaults = defaults

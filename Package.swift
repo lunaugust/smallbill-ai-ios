@@ -39,6 +39,6 @@ let package = Package(
                 .unsafeFlags(["-Xlinker", "-u", "-Xlinker", "_OBJC_CLASS_$_SmallBillActionViewController"], .when(platforms: [.iOS]))
             ]
         ),
-        .testTarget(name: "SmallBillCoreTests", dependencies: ["SmallBillCore"], resources: [.copy("Fixtures")])
+        .testTarget(name: "SmallBillCoreTests", dependencies: ["SmallBillCore", "SmallBillImport"], resources: [.copy("Fixtures")])
     ]
 )
