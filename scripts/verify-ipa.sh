@@ -21,7 +21,7 @@ def executable(archive, name):
     require(magic == 0xFEEDFACF and cpu == 0x0100000C and filetype == 2, "expected an arm64 Mach-O executable")
     offset = 32
     require(offset + size <= len(binary), "load commands extend beyond executable")
-    platform = minimum = None
+    platform = minimum = sdk = None
     entry = False
     for _ in range(commands):
         require(offset + 8 <= 32 + size, "missing Mach-O load command")
@@ -32,11 +32,12 @@ def executable(archive, name):
             file_offset, file_size = struct.unpack_from("<2Q", binary, offset + 40)
             require(file_offset + file_size <= len(binary), "Mach-O segment extends beyond executable")
         if command == 0x32:
-            platform, minimum = struct.unpack_from("<2I", binary, offset + 8)
+            platform, minimum, sdk = struct.unpack_from("<3I", binary, offset + 8)
         if command == 0x80000028:
             entry = True
         offset += length
     require(entry and platform == 2 and minimum == (17 << 16), "missing iOS 17 executable entry or platform metadata")
+    require(sdk >= (26 << 16), "linked SDK must support native Liquid Glass")
     return binary
 
 
@@ -59,6 +60,7 @@ with ZipFile(sys.argv[1]) as archive:
 
     plugin = root + "PlugIns/SmallBillShare.appex/"
     require(plugin + "Info.plist" in names, "missing Share extension bundle")
+    require(plugin + "SmallBillAI_SmallBillShare.bundle/es.lproj/Localizable.strings" in names, "missing Share extension Spanish strings")
     extension = plistlib.loads(archive.read(plugin + "Info.plist"))
     require(extension.get("CFBundleIdentifier") == plist["CFBundleIdentifier"] + ".SmallBillShare", "unexpected Share extension bundle ID")
     require(extension.get("CFBundlePackageType") == "XPC!", "missing Share extension bundle type")

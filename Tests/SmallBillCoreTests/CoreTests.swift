@@ -145,6 +145,48 @@ func invalidAmounts(_ input: String) {
     #expect(empty.spent == 0 && empty.categoryTotals.isEmpty && empty.pending == 0)
 }
 
+@Test func deadlinesFollowTodayWhileSpendingFollowsTheSelectedMonth() throws {
+    let today = day(2026, 11, 30)
+    let tomorrow = day(2026, 12, 1)
+    var ledger = Ledger()
+
+    func bill(_ provider: String, due: LocalDate?, currency: Currency = .ars) -> Bill {
+        var bill = Bill(provider: provider, amount: Money(10_000, currency), categoryID: utilities)
+        bill.firstDue = due
+        return bill
+    }
+
+    let next = bill("Gas", due: today)
+    let later = bill("Luz", due: tomorrow)
+    let overdue = bill("Agua", due: november)
+    let undated = bill("Teléfono", due: nil)
+    let dollars = bill("Internet", due: today, currency: .usd)
+    for item in [later, dollars, next, overdue, undated] { try ledger.save(item) }
+
+    func report(_ month: LocalDate, currency: Currency = .ars) -> MonthlyReport {
+        MonthlyReport(ledger: ledger, month: month, currency: currency, today: today)
+    }
+
+    for month in [today, tomorrow] {
+        let summary = report(month)
+        #expect(summary.upcoming.map(\.id) == [next.id, later.id])
+        #expect(summary.overdue.map(\.id) == [overdue.id])
+        #expect(summary.undated.map(\.id) == [undated.id])
+    }
+    #expect(report(today).pending == 200)
+    #expect(report(tomorrow).pending == 100)
+    #expect(report(today, currency: .usd).upcoming.map(\.id) == [dollars.id])
+
+    try ledger.markPaid(next.id, date: today, actualMinor: 9_000, today: today)
+    let paid = report(today)
+    #expect(paid.upcoming.map(\.id) == [later.id])
+    #expect(paid.pending == 100)
+    #expect(paid.paidObligations == 100)
+    #expect(paid.spent == 90)
+    #expect(report(tomorrow).spent == 0)
+    #expect(report(today, currency: .usd).spent == 0)
+}
+
 @Test func paymentTransitionsSurviveRoundTripAndKeepOneExpense() throws {
     var ledger = Ledger()
     let today = day(2026, 11, 25)

@@ -5,7 +5,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 swift --version
 xtool --version
 swift sdk list
-xtool dev build --configuration release --ipa
+ios_sdk_root="$(swift sdk configure darwin arm64-apple-ios --show-configuration | sed -n 's/^sdkRootPath: //p')"
+test -f "$ios_sdk_root/SDKSettings.json"
+SMALLBILL_IPHONEOS_SDK="$ios_sdk_root" xtool dev build --configuration release --ipa
 
 mkdir -p dist
 staged="$(mktemp dist/.SmallBillAI-unsigned.XXXXXX)"

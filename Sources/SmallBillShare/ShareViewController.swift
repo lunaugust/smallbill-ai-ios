@@ -96,6 +96,10 @@ final class ShareViewController: UIViewController {
     }
 }
 
+private func tr(_ key: String) -> String {
+    Bundle.module.localizedString(forKey: key, value: key, table: nil)
+}
+
 private struct ShareDocumentView: View {
     private enum Transfer {
         case ready, transferring, transferred, failed(String)
@@ -112,13 +116,15 @@ private struct ShareDocumentView: View {
                 VStack(spacing: 14) {
                     switch transfer {
                     case .transferred:
-                        Label("Documento listo para revisar", systemImage: "checkmark.circle.fill")
-                            .font(.headline)
-                        Text("Abrí SmallBill AI para revisar los datos y guardar el documento.")
+                        Label(tr("Documento listo para revisar"), systemImage: "checkmark.circle.fill")
+                            .font(.title2.bold())
+                            .accessibilityAddTraits(.isHeader)
+                        Text(tr("Abrí SmallBill AI para revisar los datos y guardar el documento."))
+                            .foregroundStyle(.secondary)
                     case .ready, .transferring:
-                        ProgressView("Preparando el documento…")
+                        ProgressView(tr("Preparando el documento…"))
                     case .failed(let problem):
-                        Text(problem)
+                        Label(problem, systemImage: "exclamationmark.circle")
                     }
                 }
                 .multilineTextAlignment(.center)
@@ -130,12 +136,12 @@ private struct ShareDocumentView: View {
             .toolbar {
                 if case .failed = transfer {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancelar", action: cancel)
+                        Button(tr("Cancelar"), action: cancel)
                     }
                 }
                 if case .transferred = transfer {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Listo", action: finish)
+                        Button(tr("Listo"), action: finish)
                     }
                 }
             }
@@ -159,13 +165,13 @@ private struct ShareDocumentView: View {
             try await save()
             transfer = .transferred
         } catch SharedImportError.unavailable {
-            transfer = .failed("El acceso compartido no está disponible con esta instalación. Podés importar desde Fotos o Archivos en SmallBill AI.")
+            transfer = .failed(tr("El acceso compartido no está disponible con esta instalación. Podés importar desde Fotos o Archivos en SmallBill AI."))
         } catch SharedImportError.tooLarge {
-            transfer = .failed("El documento supera los 20 MB.")
+            transfer = .failed(tr("El documento supera los 20 MB."))
         } catch SharedImportError.multipleDocuments {
-            transfer = .failed("Compartí un documento por vez.")
+            transfer = .failed(tr("Compartí un documento por vez."))
         } catch {
-            transfer = .failed("No pudimos recibir el documento. Probá con un PDF, JPEG, PNG o HEIC.")
+            transfer = .failed(tr("No pudimos recibir el documento. Probá con un PDF, JPEG, PNG o HEIC."))
         }
     }
 }

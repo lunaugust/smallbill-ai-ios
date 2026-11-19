@@ -21,6 +21,10 @@ struct SharedInboxView: View {
                         selected = entry
                     } label: {
                         Label(entry.name, systemImage: "doc")
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .swipeActions {
                         Button(tr("Eliminar"), role: .destructive) { discard = entry }
