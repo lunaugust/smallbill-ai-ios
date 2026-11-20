@@ -19,9 +19,19 @@ struct HomeView: View {
         let unpaid = store.ledger.bills.filter { !$0.isPaid }
         let dated = unpaid.filter { $0.firstDue != nil }.sorted { $0.firstDue! < $1.firstDue! }
         let overdue = dated.prefix { $0.firstDue! < today }
-        let upcoming = dated.dropFirst(overdue.count)
+        let remaining = dated.dropFirst(overdue.count)
+        let dueToday = remaining.prefix { $0.firstDue == today }
+        let upcoming = remaining.dropFirst(dueToday.count)
         let undated = unpaid.filter { $0.firstDue == nil }
         List {
+            if !dueToday.isEmpty {
+                Section(tr("Hoy")) {
+                    billLinks(dueToday)
+                    let total = dueToday.reduce(Decimal.zero) { $0 + ($1.payablePesos(on: today)?.decimal ?? .zero) }
+                    LedgerLine(title: tr("Total en pesos"), value: formatted(total, currency: .ars))
+                    if total > 0 { USDCConversion(pesos: total) }
+                }
+            }
             if !overdue.isEmpty {
                 Section {
                     DisclosureGroup {
@@ -82,8 +92,14 @@ struct HomeView: View {
                     Spacer()
                     monthButton(1)
                 }
+                MonthlyIncomeView(month: month)
                 LedgerLine(title: tr("Gastado (pagado)"), value: amounts(pesos.spent, dollars.spent))
                 LedgerLine(title: tr("Pendiente de pago"), value: amounts(pesos.pending, dollars.pending))
+                if pesos.pending > 0 {
+                    USDCConversion(pesos: pesos.pending, includesOverdue: pesos.overdue.contains {
+                        $0.firstDue?.isInMonth(of: month) == true
+                    })
+                }
                 LedgerLine(title: tr("Facturas pagadas del mes"), value: amounts(pesos.paidObligations, dollars.paidObligations))
                 DisclosureGroup(tr("Gastos por categoría"), isExpanded: $showsCategories) {
                     if pesos.spent == 0 && dollars.spent == 0 {

@@ -139,6 +139,7 @@ public struct Bill: Codable, Identifiable, Sendable {
 public struct Payment: Codable, Sendable {
     public var date: LocalDate
     public var actualMinor: Int64?
+    public var usdcMicros: Int64?
     public var expenseID = UUID()
 }
 
@@ -176,6 +177,23 @@ public struct Ledger: Codable, Sendable {
     public private(set) var bills: [Bill] = []
     public private(set) var expenses: [Expense] = []
     public private(set) var attachments: [Attachment] = []
+
+    private var incomeEntries: [Income]?
+    public var incomes: [Income] { incomeEntries ?? [] }
+
+    public mutating func save(_ income: Income) throws {
+        guard income.minor > 0 else { throw LedgerError.amount }
+        if let index = incomeEntries?.firstIndex(where: { $0.id == income.id }) {
+            incomeEntries?[index] = income
+        } else {
+            if incomeEntries == nil { incomeEntries = [] }
+            incomeEntries?.append(income)
+        }
+    }
+
+    public mutating func deleteIncome(_ id: UUID) {
+        incomeEntries?.removeAll { $0.id == id }
+    }
 
     public init() {}
 
@@ -242,7 +260,7 @@ public struct Ledger: Codable, Sendable {
             if let editedPayment = bill.payment {
                 guard editedPayment.date <= today else { throw LedgerError.date }
                 guard editedPayment.actualMinor.map({ $0 > 0 }) ?? true else { throw LedgerError.amount }
-                bill.payment = Payment(date: editedPayment.date, actualMinor: editedPayment.actualMinor, expenseID: payment.expenseID)
+                bill.payment = Payment(date: editedPayment.date, actualMinor: editedPayment.actualMinor, usdcMicros: payment.usdcMicros, expenseID: payment.expenseID)
             } else {
                 bill.payment = payment
             }
@@ -266,23 +284,29 @@ public struct Ledger: Codable, Sendable {
         replaceExpense(expense)
     }
 
-    public mutating func markPaid(_ id: UUID, date: LocalDate, actualMinor: Int64? = nil, today: LocalDate = LocalDate()) throws {
+    public mutating func markPaid(_ id: UUID, date: LocalDate, actualMinor: Int64? = nil, usdcMicros: Int64? = nil, today: LocalDate = LocalDate()) throws {
         guard var bill = bills.first(where: { $0.id == id }) else { throw LedgerError.missing }
         guard bill.cardStatement == nil else { throw LedgerError.currency }
         guard !bill.isPaid else { return }
         guard date <= today else { throw LedgerError.date }
         guard actualMinor.map({ $0 > 0 }) ?? true else { throw LedgerError.amount }
-        bill.payment = Payment(date: date, actualMinor: actualMinor)
+        if let usdcMicros {
+            guard bill.amount.currency == .ars, usdcMicros >= 0 else { throw LedgerError.amount }
+        }
+        bill.payment = Payment(date: date, actualMinor: actualMinor ?? (usdcMicros == nil ? nil : bill.amount.minor), usdcMicros: usdcMicros)
         bill.updatedAt = .now
         store(bill)
     }
 
     public mutating func recordStatementPayment(_ id: UUID, currencies: Set<Currency>, date: LocalDate,
-                                                actualAmounts: [Currency: Int64] = [:], editing: Bool = false,
+                                                actualAmounts: [Currency: Int64] = [:], usdcMicros: Int64? = nil, editing: Bool = false,
                                                 today: LocalDate = LocalDate()) throws {
         guard var bill = bills.first(where: { $0.id == id }), bill.cardStatement != nil else { throw LedgerError.missing }
         guard date <= today else { throw LedgerError.date }
         guard !currencies.isEmpty, Set(actualAmounts.keys).isSubset(of: currencies) else { throw LedgerError.currency }
+        if let usdcMicros {
+            guard currencies.contains(.ars), usdcMicros >= 0 else { throw LedgerError.amount }
+        }
         var changed = Set<Currency>()
         for currency in currencies {
             guard let balance = bill.balance(in: currency) else { throw LedgerError.currency }
@@ -297,6 +321,10 @@ public struct Ledger: Codable, Sendable {
             var payment = balance.payment ?? Payment(date: date)
             payment.date = date
             payment.actualMinor = actual
+            if currency == .ars, let usdcMicros {
+                payment.usdcMicros = usdcMicros
+                payment.actualMinor = actual ?? balance.amount.minor
+            }
             bill.setPayment(payment, in: currency)
             changed.insert(currency)
         }
