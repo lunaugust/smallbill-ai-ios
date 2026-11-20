@@ -10,31 +10,27 @@ struct HomeView: View {
     let sharedCount: Int
     let open: (SheetRoute) -> Void
     @State private var month = LocalDate()
-    @State private var currency: Currency?
     @State private var today = LocalDate()
     @State private var showsCategories = false
 
-    private var selection: Currency { currency ?? store.currency }
-
     var body: some View {
-        let report = MonthlyReport(ledger: store.ledger, month: month, currency: selection, today: today)
+        let pesos = MonthlyReport(ledger: store.ledger, month: month, currency: .ars, today: today)
+        let dollars = MonthlyReport(ledger: store.ledger, month: month, currency: .usd, today: today)
+        let unpaid = store.ledger.bills.filter { !$0.isPaid }
+        let dated = unpaid.filter { $0.firstDue != nil }.sorted { $0.firstDue! < $1.firstDue! }
+        let overdue = dated.prefix { $0.firstDue! < today }
+        let upcoming = dated.dropFirst(overdue.count)
+        let undated = unpaid.filter { $0.firstDue == nil }
         List {
-            Picker(tr("Moneda"), selection: Binding(get: { selection }, set: { currency = $0 })) {
-                ForEach(Currency.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-
-            if !report.overdue.isEmpty {
+            if !overdue.isEmpty {
                 Section {
                     DisclosureGroup {
-                        billLinks(report.overdue)
+                        billLinks(overdue)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Label(tr("Facturas vencidas") + " (\(report.overdue.count))", systemImage: Bill.Status.overdue.symbol)
+                            Label(tr("Facturas vencidas") + " (\(overdue.count))", systemImage: Bill.Status.overdue.symbol)
                                 .font(.headline)
-                            LedgerLine(title: tr("Importe original"), value: formatted(report.overdueAmount, currency: selection))
+                            LedgerLine(title: tr("Importe original"), value: amounts(pesos.overdueAmount, dollars.overdueAmount))
                         }
                         .foregroundStyle(.primary)
                     }
@@ -42,24 +38,24 @@ struct HomeView: View {
             }
 
             Section(tr("Próximos vencimientos")) {
-                if let next = report.upcoming.first, let due = next.firstDue {
+                if let next = upcoming.first, let due = next.firstDue {
                     NavigationLink(value: RecordRoute.bill(next.id)) {
                         NextBillRow(bill: next, due: due, today: today)
                     }
-                    billLinks(report.upcoming.dropFirst().prefix(7))
+                    billLinks(upcoming.dropFirst().prefix(7))
                 } else if store.ledger.bills.isEmpty && store.ledger.expenses.isEmpty {
                     Button(tr("Importar tu primera factura"), systemImage: "doc.badge.plus") { open(.importDocument(.bill)) }
                         .tint(.ledgerAccent)
                 } else {
-                    Text(String.localizedStringWithFormat(tr("No hay próximos vencimientos en %@."), selection.rawValue))
+                    Text(tr("No hay próximos vencimientos."))
                         .foregroundStyle(.secondary)
                 }
-                if !report.undated.isEmpty {
+                if !undated.isEmpty {
                     DisclosureGroup {
-                        billLinks(report.undated)
+                        billLinks(undated)
                     } label: {
-                        LedgerLine(title: tr("Sin vencimiento") + " (\(report.undated.count))",
-                                   value: formatted(report.undated.reduce(.zero) { $0 + $1.amount.decimal }, currency: selection))
+                        LedgerLine(title: tr("Sin vencimiento") + " (\(undated.count))",
+                                   value: amounts(undatedTotal(pesos, .ars), undatedTotal(dollars, .usd)))
                     }
                 }
             }
@@ -86,17 +82,29 @@ struct HomeView: View {
                     Spacer()
                     monthButton(1)
                 }
-                LedgerLine(title: tr("Gastado (pagado)"), value: formatted(report.spent, currency: selection))
-                LedgerLine(title: tr("Pendiente de pago"), value: formatted(report.pending, currency: selection))
-                LedgerLine(title: tr("Facturas pagadas del mes"), value: formatted(report.paidObligations, currency: selection))
+                LedgerLine(title: tr("Gastado (pagado)"), value: amounts(pesos.spent, dollars.spent))
+                LedgerLine(title: tr("Pendiente de pago"), value: amounts(pesos.pending, dollars.pending))
+                LedgerLine(title: tr("Facturas pagadas del mes"), value: amounts(pesos.paidObligations, dollars.paidObligations))
                 DisclosureGroup(tr("Gastos por categoría"), isExpanded: $showsCategories) {
-                    categoryBreakdown(report)
+                    if pesos.spent == 0 && dollars.spent == 0 {
+                        Text(tr("Todavía no hay gastos para este mes.")).foregroundStyle(.secondary)
+                    }
+                    categoryBreakdown(pesos, currency: .ars)
+                    categoryBreakdown(dollars, currency: .usd)
                 }
             }
         }
         .navigationTitle(tr("Inicio"))
         .onChange(of: phase, initial: true) { if phase == .active { today = LocalDate() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = LocalDate() }
+    }
+
+    private func amounts(_ pesos: Decimal, _ dollars: Decimal) -> String {
+        [formatted(pesos, currency: .ars), formatted(dollars, currency: .usd)].joined(separator: "\n")
+    }
+
+    private func undatedTotal(_ report: MonthlyReport, _ currency: Currency) -> Decimal {
+        report.undated.reduce(.zero) { $0 + ($1.balance(in: currency)?.amount.decimal ?? .zero) }
     }
 
     private func billLinks(_ bills: some RandomAccessCollection<Bill>) -> some View {
@@ -119,10 +127,9 @@ struct HomeView: View {
         .accessibilityLabel(step < 0 ? tr("Mes anterior") : tr("Mes siguiente"))
     }
 
-    @ViewBuilder private func categoryBreakdown(_ report: MonthlyReport) -> some View {
-        if report.spent == 0 {
-            Text(tr("Todavía no hay gastos para este mes y moneda.")).foregroundStyle(.secondary)
-        } else {
+    @ViewBuilder private func categoryBreakdown(_ report: MonthlyReport, currency: Currency) -> some View {
+        if report.spent > 0 {
+            Text(currency.rawValue).font(.headline)
             let categories = store.ledger.categories.filter { report.categoryTotals[$0.id] != nil }
             Chart(categories) { category in
                 if let total = report.categoryTotals[category.id] {
@@ -138,7 +145,7 @@ struct HomeView: View {
                     let share = (total / report.spent).formatted(.percent.locale(Locale(identifier: "es_AR")).precision(.fractionLength(0...1)))
                     HStack {
                         Image(systemName: category.icon).foregroundStyle(category.tint).accessibilityHidden(true)
-                        LedgerLine(title: category.name, value: formatted(total, currency: selection) + " · " + share)
+                        LedgerLine(title: category.name, value: formatted(total, currency: currency) + " · " + share)
                     }
                 }
             }
@@ -196,6 +203,6 @@ private struct NextBillRow: View {
     }
 
     private var provider: some View { Text(bill.provider).font(.headline) }
-    private var amount: some View { Text(bill.amount.formatted).font(.title.bold()).monospacedDigit() }
+    private var amount: some View { Text(bill.balances.filter { $0.payment == nil }.map { $0.amount.formatted }.joined(separator: "\n")).font(.title.bold()).monospacedDigit() }
 }
 #endif

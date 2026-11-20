@@ -17,15 +17,18 @@ public struct MonthlyReport: Sendable {
         categoryTotals = Dictionary(grouping: expenses, by: \.categoryID)
             .mapValues { $0.reduce(Decimal.zero) { $0 + $1.amount.decimal } }
         spent = categoryTotals.values.reduce(.zero, +)
-        let bills = ledger.bills.filter { $0.amount.currency == currency }
-        let unpaid = bills.filter { !$0.isPaid }
-        let monthly = bills.filter { $0.firstDue?.isInMonth(of: month) == true }
-        pending = monthly.filter { !$0.isPaid }.reduce(.zero) { $0 + $1.amount.decimal }
-        paidObligations = monthly.filter(\.isPaid).reduce(.zero) { $0 + $1.amount.decimal }
-        undated = unpaid.filter { $0.firstDue == nil }
-        overdue = unpaid.filter { $0.status(on: today) == .overdue }.sorted { $0.firstDue! < $1.firstDue! }
-        overdueAmount = overdue.reduce(.zero) { $0 + $1.amount.decimal }
-        upcoming = unpaid.filter { $0.status(on: today) == .pending || $0.status(on: today) == .today }
+        let balances = ledger.bills.compactMap { bill in
+            bill.balance(in: currency).map { (bill: bill, balance: $0) }
+        }
+        let unpaid = balances.filter { $0.balance.payment == nil }
+        let monthly = balances.filter { $0.bill.firstDue?.isInMonth(of: month) == true }
+        pending = monthly.filter { $0.balance.payment == nil }.reduce(.zero) { $0 + $1.balance.amount.decimal }
+        paidObligations = monthly.filter { $0.balance.payment != nil }.reduce(.zero) { $0 + $1.balance.amount.decimal }
+        undated = unpaid.map(\.bill).filter { $0.firstDue == nil }
+        let overdueBalances = unpaid.filter { $0.bill.status(on: today) == .overdue }
+        overdueAmount = overdueBalances.reduce(.zero) { $0 + $1.balance.amount.decimal }
+        overdue = overdueBalances.map(\.bill).sorted { $0.firstDue! < $1.firstDue! }
+        upcoming = unpaid.map(\.bill).filter { $0.status(on: today) == .pending || $0.status(on: today) == .today }
             .sorted { $0.firstDue! < $1.firstDue! }
     }
 }
@@ -41,6 +44,9 @@ public struct ReminderSettings: Codable, Equatable, Sendable {
 public struct Reminder: Identifiable, Equatable, Sendable {
     public let id: String
     public let billID: UUID
+    public let provider: String
+    public let pendingAmounts: [Money]
+    public let due: LocalDate
     public let fireDate: Date
 }
 
@@ -51,11 +57,13 @@ public enum ReminderPlanner {
         let offsets = Set(settings.offsets.filter { (0...365).contains($0) })
         let reminders = bills.flatMap { bill -> [Reminder] in
             guard !bill.isPaid, bill.remindersEnabled, bill.reviewed, let due = bill.firstDue else { return [] }
+            let amounts = bill.balances.filter { $0.payment == nil }.map(\.amount)
             return offsets.compactMap { offset in
                 guard let day = calendar.date(byAdding: .day, value: -offset, to: due.date(calendar: calendar)),
                       let fire = calendar.date(bySettingHour: settings.hour, minute: settings.minute, second: 0, of: day),
                       calendar.isDate(fire, inSameDayAs: day), fire > now else { return nil }
-                return Reminder(id: "bill.\(bill.id.uuidString).d\(offset == 0 ? "0" : "-\(offset)")", billID: bill.id, fireDate: fire)
+                return Reminder(id: "bill.\(bill.id.uuidString).d\(offset == 0 ? "0" : "-\(offset)")", billID: bill.id,
+                                provider: bill.provider, pendingAmounts: amounts, due: due, fireDate: fire)
             }
         }
         return Array(reminders.sorted { ($0.fireDate, $0.id) < ($1.fireDate, $1.id) }.prefix(limit))

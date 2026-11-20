@@ -1,7 +1,7 @@
 import Foundation
 
 public enum ImportSource: String, Codable, Sendable { case manual, camera, photos, file, share }
-public enum DocumentKind: String, CaseIterable, Codable, Sendable { case bill, receipt }
+public enum DocumentKind: String, CaseIterable, Codable, Sendable { case bill, receipt, cardStatement }
 
 public struct Category: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
@@ -59,6 +59,22 @@ public struct Attachment: Codable, Identifiable, Sendable {
     public var path: String { id.uuidString }
 }
 
+public struct BillBalance: Codable, Identifiable, Sendable {
+    public var amount: Money
+    public fileprivate(set) var payment: Payment?
+    public var id: Currency { amount.currency }
+
+    public init(_ amount: Money) { self.amount = amount }
+}
+
+public struct CardStatement: Codable, Sendable {
+    public var additionalBalance: BillBalance?
+
+    public init(additionalAmount: Money? = nil) {
+        additionalBalance = additionalAmount.map(BillBalance.init)
+    }
+}
+
 public struct Bill: Codable, Identifiable, Sendable {
     public var id = UUID()
     public var provider: String
@@ -78,6 +94,8 @@ public struct Bill: Codable, Identifiable, Sendable {
     public var reviewed = false
     public var includeInSpending = true
     public var payment: Payment?
+    // Historical bills omit this field. An empty statement represents a single-currency card balance.
+    public var cardStatement: CardStatement?
     public var createdAt = Date.now
     public var updatedAt = Date.now
 
@@ -87,8 +105,26 @@ public struct Bill: Codable, Identifiable, Sendable {
         self.categoryID = categoryID
     }
 
+    public var balances: [BillBalance] {
+        var primary = BillBalance(amount)
+        primary.payment = payment
+        return [primary] + [cardStatement?.additionalBalance].compactMap { $0 }
+    }
+
+    public func balance(in currency: Currency) -> BillBalance? {
+        balances.first { $0.id == currency }
+    }
+
+    fileprivate mutating func setPayment(_ payment: Payment?, in currency: Currency) {
+        if amount.currency == currency {
+            self.payment = payment
+        } else {
+            cardStatement?.additionalBalance?.payment = payment
+        }
+    }
+
     public var linkedExpenseID: UUID? { payment?.expenseID }
-    public var isPaid: Bool { payment != nil }
+    public var isPaid: Bool { balances.allSatisfy { $0.payment != nil } }
 
     public enum Status { case paid, overdue, today, pending, undated }
 
@@ -186,7 +222,22 @@ public struct Ledger: Codable, Sendable {
             throw LedgerError.secondDeadline
         }
         if let amount = bill.secondAmount, amount.currency != bill.amount.currency { throw LedgerError.currency }
-        if let payment = existing?.payment {
+        if bill.cardStatement != nil {
+            guard bill.secondAmount == nil, bill.secondDue == nil else { throw LedgerError.secondDeadline }
+            if let extra = bill.cardStatement?.additionalBalance {
+                guard extra.amount.minor > 0 else { throw LedgerError.amount }
+                guard extra.id != bill.amount.currency else { throw LedgerError.currency }
+            }
+            // A statement edit changes its terms. Payments are managed separately, under the ledger lock.
+            for balance in bill.balances {
+                bill.setPayment(existing?.balance(in: balance.id)?.payment, in: balance.id)
+            }
+            for paid in existing?.balances ?? [] where paid.payment != nil {
+                guard bill.balance(in: paid.id)?.amount == paid.amount else { throw LedgerError.linked }
+            }
+        } else if existing?.cardStatement != nil {
+            throw LedgerError.linked
+        } else if let payment = existing?.payment {
             guard bill.amount.currency == existing?.amount.currency else { throw LedgerError.currency }
             if let editedPayment = bill.payment {
                 guard editedPayment.date <= today else { throw LedgerError.date }
@@ -217,6 +268,7 @@ public struct Ledger: Codable, Sendable {
 
     public mutating func markPaid(_ id: UUID, date: LocalDate, actualMinor: Int64? = nil, today: LocalDate = LocalDate()) throws {
         guard var bill = bills.first(where: { $0.id == id }) else { throw LedgerError.missing }
+        guard bill.cardStatement == nil else { throw LedgerError.currency }
         guard !bill.isPaid else { return }
         guard date <= today else { throw LedgerError.date }
         guard actualMinor.map({ $0 > 0 }) ?? true else { throw LedgerError.amount }
@@ -225,19 +277,53 @@ public struct Ledger: Codable, Sendable {
         store(bill)
     }
 
-    public mutating func markUnpaid(_ id: UUID) {
-        guard let index = bills.firstIndex(where: { $0.id == id }), let payment = bills[index].payment else { return }
+    public mutating func recordStatementPayment(_ id: UUID, currencies: Set<Currency>, date: LocalDate,
+                                                actualAmounts: [Currency: Int64] = [:], editing: Bool = false,
+                                                today: LocalDate = LocalDate()) throws {
+        guard var bill = bills.first(where: { $0.id == id }), bill.cardStatement != nil else { throw LedgerError.missing }
+        guard date <= today else { throw LedgerError.date }
+        guard !currencies.isEmpty, Set(actualAmounts.keys).isSubset(of: currencies) else { throw LedgerError.currency }
+        var changed = Set<Currency>()
+        for currency in currencies {
+            guard let balance = bill.balance(in: currency) else { throw LedgerError.currency }
+            if !editing, balance.payment != nil { continue }
+            if editing, balance.payment == nil { throw LedgerError.missing }
+            let actual = actualAmounts[currency]
+            if let due = bill.firstDue, date > due {
+                guard let actual, actual > 0 else { throw LedgerError.amount }
+            } else if let actual, actual != balance.amount.minor {
+                throw LedgerError.amount
+            }
+            var payment = balance.payment ?? Payment(date: date)
+            payment.date = date
+            payment.actualMinor = actual
+            bill.setPayment(payment, in: currency)
+            changed.insert(currency)
+        }
+        guard !changed.isEmpty else { return }
+        bill.updatedAt = .now
+        store(bill, syncing: changed)
+    }
+
+    public mutating func markUnpaid(_ id: UUID, currency: Currency? = nil) {
+        guard let index = bills.firstIndex(where: { $0.id == id }) else { return }
+        let bill = bills[index]
+        guard bill.cardStatement == nil || currency != nil else { return }
+        let selected = currency ?? bill.amount.currency
+        guard let payment = bill.balance(in: selected)?.payment else { return }
         expenses.removeAll { $0.id == payment.expenseID }
-        bills[index].payment = nil
+        bills[index].setPayment(nil, in: selected)
         bills[index].updatedAt = .now
     }
 
     public mutating func deleteBill(_ id: UUID, keepExpense: Bool) {
         bills.removeAll { $0.id == id }
-        if keepExpense, let index = expenses.firstIndex(where: { $0.linkedBillID == id }) {
-            expenses[index].linkedBillID = nil
-            expenses[index].source = .manual
-            expenses[index].updatedAt = .now
+        if keepExpense {
+            for index in expenses.indices where expenses[index].linkedBillID == id {
+                expenses[index].linkedBillID = nil
+                expenses[index].source = .manual
+                expenses[index].updatedAt = .now
+            }
         } else {
             expenses.removeAll { $0.linkedBillID == id }
         }
@@ -272,14 +358,20 @@ public struct Ledger: Codable, Sendable {
         }
     }
 
-    private mutating func store(_ bill: Bill) {
+    private mutating func store(_ bill: Bill, syncing currencies: Set<Currency>? = nil) {
         if let index = bills.firstIndex(where: { $0.id == bill.id }) {
             bills[index] = bill
         } else {
             bills.append(bill)
         }
-        guard let payment = bill.payment else { return }
-        let amount = Money(payment.actualMinor ?? bill.amount.minor, bill.amount.currency)
+        for balance in bill.balances where currencies?.contains(balance.id) != false {
+            guard let payment = balance.payment else { continue }
+            syncExpense(for: bill, payment: payment, original: balance.amount)
+        }
+    }
+
+    private mutating func syncExpense(for bill: Bill, payment: Payment, original: Money) {
+        let amount = Money(payment.actualMinor ?? original.minor, original.currency)
         var expense = Expense(payee: bill.provider, amount: amount, date: payment.date, categoryID: bill.categoryID)
         expense.id = payment.expenseID
         expense.details = bill.notes

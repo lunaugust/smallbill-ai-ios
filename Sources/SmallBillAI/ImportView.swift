@@ -38,7 +38,7 @@ struct ImportView: View {
                     review: imported.review(as: reviewKind),
                     didSave: finishReview,
                     onCancel: cancelReview,
-                    onChangeKind: { overrideKind = reviewKind == .bill ? .receipt : .bill }
+                    onChangeKind: { overrideKind = $0 }
                 )
                 .id(reviewKind)
             } else {
@@ -76,6 +76,9 @@ struct ImportView: View {
                     Text(tr("PDF, JPEG, PNG o HEIC. Hasta 20 MB y 10 páginas."))
                 }
                 Section {
+                    if detectsKind || kind == .bill {
+                        Button(tr("Resumen de tarjeta manual"), systemImage: "creditcard") { manualKind = .cardStatement }
+                    }
                     if detectsKind {
                         Button(tr("Factura manual"), systemImage: "square.and.pencil") { manualKind = .bill }
                         Button(tr("Gasto manual"), systemImage: "square.and.pencil") { manualKind = .receipt }
@@ -117,8 +120,7 @@ struct ImportView: View {
             }
         }
         .navigationDestination(item: $manualKind) { manualKind in
-            if manualKind == .bill { BillEditor(currency: store.currency, didSave: { dismiss() }) }
-            else { ExpenseEditor(currency: store.currency, didSave: { dismiss() }) }
+            AppRecordEditor(kind: manualKind, currency: store.currency, didSave: { dismiss() })
         }
         .problemAlert($problem)
         .alert(tr("Cámara desactivada"), isPresented: $cameraDenied) {

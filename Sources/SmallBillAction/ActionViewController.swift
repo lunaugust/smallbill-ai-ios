@@ -44,7 +44,7 @@ private struct ActionImportView: View {
                         try review.repository.change(operation, file: file)
                     },
                     review: review.analysis.review(as: kind), didSave: finish, onCancel: cancel,
-                    onChangeKind: { overrideKind = kind == .bill ? .receipt : .bill }
+                    onChangeKind: { overrideKind = $0 }
                 )
                 .id(kind)
             } else {

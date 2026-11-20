@@ -44,11 +44,15 @@ struct LocalNotifications: ReminderScheduling {
         var schedulingFailure: Error?
         for reminder in desired where reminder.fireDate > .now {
             let components = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: reminder.fireDate)
-            if let previous = existing[reminder.id]?.trigger as? UNCalendarNotificationTrigger,
-               previous.dateComponents == components { continue }
+            let amounts = reminder.pendingAmounts.map(\.formatted).joined(separator: " · ")
+            let body = String.localizedStringWithFormat(tr("%@ · Vence el %@"), amounts, reminder.due.formatted)
+            if let previous = existing[reminder.id],
+               let trigger = previous.trigger as? UNCalendarNotificationTrigger,
+               trigger.dateComponents == components,
+               previous.content.title == reminder.provider, previous.content.body == body { continue }
             let content = UNMutableNotificationContent()
-            content.title = tr("Tenés una factura próxima a vencer")
-            content.body = tr("Revisá tus pagos en SmallBill AI")
+            content.title = reminder.provider
+            content.body = body
             content.sound = .default
             content.userInfo = ["billID": reminder.billID.uuidString]
             let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)

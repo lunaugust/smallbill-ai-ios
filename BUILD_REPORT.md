@@ -1,6 +1,18 @@
 # Build report
 
-## SmallBill AI share-sheet action
+## Credit card statements in ARS and USD
+
+| Check | Result |
+| --- | --- |
+| Linux tests | All 27 tests passed with Swift 6.4.2 using `scripts/test-linux.sh`. The card statement cases cover import evidence, separate and combined payments, atomic retries, per-currency reports, reminders, and reading a version 1 snapshot. |
+| Unsigned iOS build | `scripts/build-ios.sh` passed with xtool 1.24.0 and the iPhoneOS 27.2 SDK. `scripts/verify-ipa.sh` independently verified the published arm64 iOS 17 IPA, Spanish resources, and both embedded extensions. |
+| Signed iPhone testing | Pending. The connected device requires a signed installation. xtool is logged out. |
+
+**Artifact** [SmallBillAI-unsigned.ipa](dist/SmallBillAI-unsigned.ipa)
+
+**SHA-256** `175444171f7ca68186bc762a02c884e471a2320203d5d2e33220fad188eb8995`
+
+## Previous share-sheet action build
 
 | Check | Result |
 | --- | --- |
@@ -10,8 +22,7 @@
 | SwiftData linkage | Verified that all three executables omit SwiftData. The migration uses SQLite to read old stores. |
 | Foundation Models linkage | The app and both extensions weak-link Foundation Models. The app and the Action gate text input on iOS 26 and image input on iOS 27. |
 
-**Artifact** [SmallBillAI-unsigned.ipa](dist/SmallBillAI-unsigned.ipa)  
-**SHA-256** `16ffea7e4df13062e01e4e55562a6c974fb334bff786a0aab3170e57c8443943`
+**Previous SHA-256** `16ffea7e4df13062e01e4e55562a6c974fb334bff786a0aab3170e57c8443943`
 
 ## Signed iPhone verification
 

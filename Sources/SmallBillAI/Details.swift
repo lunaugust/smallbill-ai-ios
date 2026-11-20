@@ -9,7 +9,8 @@ struct BillDetail: View {
     @Environment(\.openURL) private var openURL
     let id: UUID
     @State private var edit = false
-    @State private var pay = false
+    @State private var paymentSelection: PaymentSelection?
+    @State private var undoCurrency: Currency?
     @State private var showUndo = false
     @State private var showDelete = false
     @State private var problem: String?
@@ -25,32 +26,25 @@ struct BillDetail: View {
                     }
                     .accessibilityElement(children: .combine)
                     let original = bill.isPaid || status == .overdue
-                    LedgerLine(title: original ? tr("Importe original") : tr("Importe a pagar"), value: bill.amount.formatted)
+                    if bill.cardStatement == nil {
+                        LedgerLine(title: original ? tr("Importe original") : tr("Importe a pagar"), value: bill.amount.formatted)
+                    }
                     if let due = bill.firstDue {
-                        LabeledContent(tr("Primer vencimiento"), value: due.formatted)
+                        LabeledContent(bill.cardStatement == nil ? tr("Primer vencimiento") : tr("Vencimiento"), value: due.formatted)
                     }
                     if let due = bill.secondDue {
                         LabeledContent(tr("Segundo vencimiento"), value: due.formatted)
                         LedgerLine(title: tr("Importe del segundo vencimiento"),
                                    value: bill.secondAmount?.formatted ?? tr("Sin confirmar"))
                     }
-                    if status == .overdue {
+                    if status == .overdue, bill.cardStatement == nil {
                         Notice(text: tr("Pasó el primer vencimiento. Revisá el segundo importe o consultá al proveedor antes de pagar."))
                     }
                     if bill.firstDue == nil, !bill.isPaid {
                         Notice(text: tr("Sin fecha confirmada. Esta factura no tendrá recordatorios."))
                     }
                 }
-                Section(tr("Pago")) {
-                    if let payment = bill.payment {
-                        LabeledContent(tr("Fecha de pago"), value: payment.date.formatted)
-                        LabeledContent(tr("Importe pagado"), value: Money(payment.actualMinor ?? bill.amount.minor, bill.amount.currency).formatted)
-                        NavigationLink(tr("Ver gasto vinculado"), value: RecordRoute.expense(payment.expenseID))
-                        Button(tr("Volver a pendiente")) { showUndo = true }
-                    } else {
-                        Button(tr("Marcar como pagada"), systemImage: "checkmark.circle") { pay = true }
-                    }
-                }
+                paymentSections(bill)
                 Section(tr("Datos de la factura")) {
                     if let category = store.ledger.categories.first(where: { $0.id == bill.categoryID }) {
                         LabeledContent(tr("Categoría"), value: category.name)
@@ -84,21 +78,23 @@ struct BillDetail: View {
                 if let attachment = bill.attachmentID { AttachmentSection(id: attachment) }
                 Section { Button(tr("Eliminar factura"), role: .destructive) { showDelete = true } }
             }
-            .navigationTitle(tr("Factura"))
+            .navigationTitle(bill.cardStatement == nil ? tr("Factura") : tr("Resumen de tarjeta"))
             .toolbar { Button(tr("Editar")) { edit = true } }
             .sheet(isPresented: $edit) {
                 NavigationStack { BillEditor(original: bill, currency: bill.amount.currency) }
             }
-            .sheet(isPresented: $pay) { NavigationStack { PaymentEditor(bill: bill) } }
+            .sheet(item: $paymentSelection) { selection in
+                NavigationStack { PaymentEditor(bill: bill, selection: selection) }
+            }
             .confirmationDialog(tr("¿Volver a pendiente?"), isPresented: $showUndo, titleVisibility: .visible) {
-                Button(tr("Volver a pendiente"), role: .destructive) { update { $0.markUnpaid(id) } }
+                Button(tr("Volver a pendiente"), role: .destructive) { update { $0.markUnpaid(id, currency: undoCurrency) } }
             } message: {
                 Text(tr("Se eliminará el gasto vinculado y se actualizarán los recordatorios."))
             }
             .confirmationDialog(tr("¿Eliminar factura?"), isPresented: $showDelete, titleVisibility: .visible) {
-                if bill.isPaid {
-                    Button(tr("Eliminar factura y gasto"), role: .destructive) { delete(keepExpense: false) }
-                    Button(tr("Eliminar factura y conservar gasto"), role: .destructive) { delete(keepExpense: true) }
+                if bill.balances.contains(where: { $0.payment != nil }) {
+                    Button(bill.cardStatement == nil ? tr("Eliminar factura y gasto") : tr("Eliminar resumen y sus gastos"), role: .destructive) { delete(keepExpense: false) }
+                    Button(bill.cardStatement == nil ? tr("Eliminar factura y conservar gasto") : tr("Eliminar resumen y conservar sus gastos"), role: .destructive) { delete(keepExpense: true) }
                 } else {
                     Button(tr("Eliminar factura"), role: .destructive) { delete(keepExpense: false) }
                 }
@@ -108,6 +104,41 @@ struct BillDetail: View {
             .problemAlert($problem)
         } else {
             ContentUnavailableView(tr("La factura ya no está disponible"), systemImage: "doc.text")
+        }
+    }
+
+    @ViewBuilder private func paymentSections(_ bill: Bill) -> some View {
+        let statement = bill.cardStatement != nil
+        ForEach(bill.balances) { balance in
+            Section(statement ? balance.id.balanceTitle : tr("Pago")) {
+                if statement {
+                    LedgerLine(title: balance.payment == nil ? tr("Pendiente") : tr("Importe original"),
+                               value: balance.amount.formatted)
+                }
+                if let payment = balance.payment {
+                    LabeledContent(tr("Fecha de pago"), value: payment.date.formatted)
+                    LabeledContent(tr("Importe pagado"), value: Money(payment.actualMinor ?? balance.amount.minor, balance.id).formatted)
+                    NavigationLink(tr("Ver gasto vinculado"), value: RecordRoute.expense(payment.expenseID))
+                    if statement {
+                        Button(tr("Editar pago") + " · " + balance.id.rawValue) {
+                            paymentSelection = PaymentSelection(currencies: [balance.id], editing: true)
+                        }
+                    }
+                    Button(statement ? tr("Volver a pendiente") + " · " + balance.id.rawValue : tr("Volver a pendiente")) {
+                        undoCurrency = balance.id
+                        showUndo = true
+                    }
+                } else {
+                    Button(statement ? balance.id.payTitle : tr("Marcar como pagada"), systemImage: "checkmark.circle") {
+                        paymentSelection = PaymentSelection(currencies: [balance.id])
+                    }
+                }
+            }
+        }
+        if bill.balances.count == 2, bill.balances.allSatisfy({ $0.payment == nil }) {
+            Button(tr("Pagar ambos"), systemImage: "checkmark.circle") {
+                paymentSelection = PaymentSelection(currencies: bill.balances.map(\.id))
+            }
         }
     }
 
@@ -124,32 +155,61 @@ struct BillDetail: View {
     }
 }
 
+private struct PaymentSelection: Identifiable {
+    let id = UUID()
+    let currencies: [Currency]
+    var editing = false
+}
+
 private struct PaymentEditor: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let bill: Bill
     @State private var date = Date.now
-    @State private var amount = ""
+    let selection: PaymentSelection
+    @State private var amounts: [Currency: String]
+    init(bill: Bill, selection: PaymentSelection) {
+        self.bill = bill
+        self.selection = selection
+        let balance = selection.currencies.first.flatMap { bill.balance(in: $0) }
+        _date = State(initialValue: min(balance?.payment?.date.date() ?? .now, .now))
+        var values: [Currency: String] = [:]
+        if let balance, let actual = balance.payment?.actualMinor {
+            values[balance.id] = Money(actual, balance.id).entryText
+        }
+        _amounts = State(initialValue: values)
+    }
     @State private var problem: String?
 
     var body: some View {
         Form {
             DatePicker(tr("Fecha de pago"), selection: $date, in: ...Date.now, displayedComponents: .date)
             let amountTitle = latePayment ? tr("Importe pagado") : tr("Importe pagado (opcional)")
-            AmountField(title: amountTitle + " · " + bill.amount.currency.rawValue, amount: $amount)
+            ForEach(selection.currencies) { currency in
+                if let balance = bill.balance(in: currency) {
+                    if bill.cardStatement != nil, !latePayment {
+                        LedgerLine(title: currency.balanceTitle, value: balance.amount.formatted)
+                    } else {
+                        AmountField(title: amountTitle + " · " + currency.rawValue, amount: Binding(
+                            get: { amounts[currency, default: ""] }, set: { amounts[currency] = $0 }
+                        ))
+                        if !latePayment {
+                            Text(tr("Si dejás el importe vacío, se usará el importe confirmado de la factura.") + " " + balance.amount.formatted)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
             if latePayment {
                 Notice(text: tr("Pasó el primer vencimiento. Ingresá el importe que pagaste."))
                 if let second = bill.secondAmount, let secondDue = bill.secondDue, LocalDate(date) <= secondDue {
                     Button(tr("Usar importe del segundo vencimiento") + " · " + second.formatted) {
-                        amount = second.entryText
+                        amounts[second.currency] = second.entryText
                     }
                 }
-            } else {
-                Text(tr("Si dejás el importe vacío, se usará el importe confirmado de la factura.") + " " + bill.amount.formatted)
-                    .foregroundStyle(.secondary)
             }
         }
-        .navigationTitle(tr("Marcar como pagada"))
+        .navigationTitle(selection.editing ? tr("Editar pago") : tr("Confirmar pago"))
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button(tr("Cancelar")) { dismiss() } }
             ToolbarItem(placement: .confirmationAction) { Button(tr("Confirmar pago"), action: pay) }
@@ -161,17 +221,27 @@ private struct PaymentEditor: View {
 
     private func pay() {
         do {
-            var actual: Int64?
-            if !amount.trimmed.isEmpty {
-                guard let value = MoneyParser.parse(amount, currency: bill.amount.currency), value.minor > 0 else { throw LedgerError.amount }
-                guard value.currency == bill.amount.currency else { throw LedgerError.currency }
-                actual = value.minor
+            var actual: [Currency: Int64] = [:]
+            for unit in selection.currencies {
+                if bill.cardStatement != nil, !latePayment { continue }
+                let input = amounts[unit, default: ""].trimmed
+                if !input.isEmpty {
+                    guard let value = MoneyParser.parse(input, currency: unit), value.minor > 0 else { throw LedgerError.amount }
+                    guard value.currency == unit else { throw LedgerError.currency }
+                    actual[unit] = value.minor
+                } else if latePayment {
+                    problem = tr("Pasó el primer vencimiento. Ingresá el importe que pagaste.") + " " + unit.rawValue
+                    return
+                }
             }
-            if actual == nil, latePayment {
-                problem = tr("Pasó el primer vencimiento. Ingresá el importe que pagaste.")
-                return
+            try store.change { ledger in
+                if bill.cardStatement != nil {
+                    try ledger.recordStatementPayment(bill.id, currencies: Set(selection.currencies), date: LocalDate(date),
+                                                      actualAmounts: actual, editing: selection.editing)
+                } else {
+                    try ledger.markPaid(bill.id, date: LocalDate(date), actualMinor: actual[bill.amount.currency])
+                }
             }
-            try store.change { try $0.markPaid(bill.id, date: LocalDate(date), actualMinor: actual) }
             dismiss()
         } catch { problem = message(for: error) }
     }

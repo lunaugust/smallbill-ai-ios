@@ -11,12 +11,21 @@ struct BillRow: View {
     var body: some View {
         let status = bill.status(on: today)
         VStack(alignment: .leading, spacing: 6) {
-            LedgerLine(title: bill.provider, value: status == .overdue
-                       ? tr("Importe original") + " · " + bill.amount.formatted : bill.amount.formatted)
-                .font(.headline)
-            BillStatusLabel(status: status)
+            if bill.cardStatement != nil {
+                Text(bill.provider).font(.headline)
+                ForEach(bill.balances) { balance in
+                    LedgerLine(title: balance.amount.formatted,
+                               value: balance.payment == nil ? tr("Pendiente") : tr("Pagado"))
+                }
+                if status == .overdue { BillStatusLabel(status: status) }
+            } else {
+                LedgerLine(title: bill.provider, value: status == .overdue
+                           ? tr("Importe original") + " · " + bill.amount.formatted : bill.amount.formatted)
+                    .font(.headline)
+                BillStatusLabel(status: status)
+            }
             if let due = bill.firstDue {
-                let deadline = status == .pending ? due.deadlineLabel(relativeTo: today) : tr("Primer vencimiento")
+                let deadline = status == .pending ? due.deadlineLabel(relativeTo: today) : (bill.cardStatement == nil ? tr("Primer vencimiento") : tr("Vencimiento"))
                 Text(deadline + " · " + due.formatted)
                     .font(.footnote)
                     .foregroundStyle(.secondary)

@@ -9,7 +9,7 @@ struct BillEditor: View {
     var didSave: (() -> Void)?
 
     var body: some View {
-        AppRecordEditor(kind: .bill, currency: currency, bill: original, didSave: didSave)
+        AppRecordEditor(kind: original?.cardStatement == nil ? .bill : .cardStatement, currency: currency, bill: original, didSave: didSave)
     }
 }
 
@@ -32,7 +32,7 @@ struct AppRecordEditor: View {
     var review: ReviewedDocument?
     var didSave: (() -> Void)?
     var onCancel: (() -> Void)?
-    var onChangeKind: (() -> Void)?
+    var onChangeKind: ((DocumentKind) -> Void)?
     @State private var openDuplicate: RecordRoute?
 
     var body: some View {

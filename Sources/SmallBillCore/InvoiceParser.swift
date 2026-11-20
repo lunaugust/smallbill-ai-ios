@@ -9,8 +9,10 @@ public struct Suggestion<Value: Hashable & Sendable>: Sendable {
 public struct Field<Value: Hashable & Sendable>: Sendable {
     public let candidates: [Suggestion<Value>]
 
+    var requiresUnique = false
+
     public var suggested: Value? {
-        guard let best = candidates.first, best.strength >= 2,
+        guard let best = candidates.first, best.strength >= 2, !requiresUnique || candidates.count == 1,
               candidates.dropFirst().first?.strength != best.strength else { return nil }
         return best.value
     }
@@ -29,6 +31,10 @@ public struct ImportDraft: Sendable {
     public let invoiceNumber: String
     public let reference: String
     public let hasRecognizedText: Bool
+
+    public func statementBalance(in currency: Currency) -> Field<Money> {
+        Field(candidates: amount.candidates.filter { $0.value.currency == currency }, requiresUnique: true)
+    }
 }
 
 public protocol InvoiceParsing: Sendable {
@@ -41,7 +47,17 @@ public struct InvoiceParser: InvoiceParsing {
     public func parse(_ text: String, kind forced: DocumentKind? = nil, currency: Currency = .ars) -> ImportDraft {
         let lines = text.components(separatedBy: .newlines).map(\.trimmed).filter { !$0.isEmpty }
         let keys = lines.map { $0.replacingOccurrences(of: "º", with: "o").replacingOccurrences(of: "°", with: "o").merchantKey }
-        let kind: DocumentKind = forced ?? (keys.contains { $0.contains("vencim") || $0.contains("pagar hasta") || $0.contains("periodo facturado") || $0.hasPrefix("factura") } ? .bill : .receipt)
+        let kind: DocumentKind
+        if let forced {
+            kind = forced
+        } else if keys.contains(where: { $0.contains("resumen de tarjeta") || $0.contains("resumen de la tarjeta") })
+                    || (keys.contains(where: { $0.contains("resumen de cuenta") })
+                        && keys.contains(where: { $0.contains("pago minimo") || $0.contains("tarjeta de credito") })) {
+            kind = .cardStatement
+        } else {
+            let invoice = keys.contains { $0.contains("vencim") || $0.contains("pagar hasta") || $0.contains("periodo facturado") || $0.hasPrefix("factura") }
+            kind = invoice ? .bill : .receipt
+        }
         var providers = [Suggestion<String>]()
         var amounts = [Suggestion<Money>]()
         var secondAmounts = [Suggestion<Money>]()
@@ -59,16 +75,28 @@ public struct InvoiceParser: InvoiceParsing {
             let evidence = line + (following.isEmpty ? "" : "\n" + following)
             let isSecond = key.contains("segundo") || key.contains("2do") || key.contains("2o") || key.contains("2 venc")
             let isFirst = key.contains("primer") || key.contains("1er") || key.contains("1o") || key.contains("1 venc")
-            let fiscalDate = ["cesp", "c e s p", "cae", "c a e", "caea"].contains { (" " + key + " ").contains(" " + $0 + " ") }
+            let otherStatementDate = kind == .cardStatement && ["anterior", "proximo", "proxima"].contains(where: key.contains)
+            let excludedDeadline = otherStatementDate || ["cesp", "c e s p", "cae", "c a e", "caea"].contains { (" " + key + " ").contains(" " + $0 + " ") }
             let deadlineLabel = line.firstMatch(of: /(?i)\b(?:vencimiento|vence|vto\.?)\s*(?:[:]|(?=[0-9])|$)/)
-            let isDue = !fiscalDate && (deadlineLabel != nil || key.contains("pagar hasta"))
+            let isDue = !excludedDeadline && (deadlineLabel != nil || key.contains("pagar hasta"))
             let dateValues = LocalDate.extract(from: line)
             let dates = dateValues.isEmpty && following.wholeMatch(of: LocalDate.pattern) != nil
                 ? LocalDate.extract(from: following) : dateValues
 
             let payThrough = line.firstMatch(of: /(?i)\bpagar\s+hasta\b/)
-            if kind == .bill {
-                if let payThrough, !fiscalDate {
+            if kind != .receipt {
+                if kind == .cardStatement {
+                    // Bind the payment date to its own label, even when the closing date shares the row.
+                    let label = line.firstMatch(of: /(?i)\b(?:vencimiento|vence|vto\.?|pagar\s+hasta)\s*:?[ \t]*(?:el\s+)?/)
+                    if let label, !excludedDeadline {
+                        let suffix = String(line[label.range.upperBound...]).trimmed
+                        let value = suffix.isEmpty ? following : suffix
+                        if let match = value.prefixMatch(of: LocalDate.pattern),
+                           let date = LocalDate.extract(from: String(match.0)).first {
+                            dues.append(Suggestion(value: date, evidence: evidence, strength: 4))
+                        }
+                    }
+                } else if let payThrough, !excludedDeadline {
                     let suffix = String(line[payThrough.range.upperBound...])
                     let deadline = LocalDate.extract(from: suffix)
                     let nextLineDate = following.wholeMatch(of: LocalDate.pattern) != nil ? LocalDate.extract(from: following) : []
@@ -92,17 +120,25 @@ public struct InvoiceParser: InvoiceParsing {
                 purchases += dates.map { Suggestion(value: $0, evidence: evidence, strength: 3) }
             }
 
-            let rank = amountRank(key, isDue: isDue || (!fiscalDate && key.contains("vencimiento")), isFirst: isFirst, isSecond: isSecond)
+            let rank = kind == .cardStatement ? statementAmountRank(key)
+                : amountRank(key, isDue: isDue || (!excludedDeadline && key.contains("vencimiento")), isFirst: isFirst, isSecond: isSecond)
             if rank > 0 {
-                var values = money(in: line, currency: currency, allowPlain: !isDue || key.hasPrefix("importe"))
-                if values.isEmpty, let value = invoiceMoney(following, currency: currency), value.minor > 0 {
-                    values = [value]
+                let values: [Money]
+                if kind == .cardStatement {
+                    values = statementAmounts(line: line, following: following, key: key, previous: index > 0 ? keys[index - 1] : "")
+                } else {
+                    let inline = money(in: line, currency: currency, allowPlain: !isDue || key.hasPrefix("importe"))
+                    if inline.isEmpty, let value = invoiceMoney(following, currency: currency), value.minor > 0 {
+                        values = [value]
+                    } else {
+                        values = inline
+                    }
                 }
                 let candidates = values.map { Suggestion(value: $0, evidence: evidence, strength: rank) }
                 if isSecond { secondAmounts += candidates } else { amounts += candidates }
             }
 
-            if kind == .bill {
+            if kind != .receipt {
                 if key.hasPrefix("periodo"), period.isEmpty { period = fieldValue(line) }
                 if key.hasPrefix("factura") || key.hasPrefix("numero de factura"), number.isEmpty {
                     number = line.firstMatch(of: /[0-9]{3,}-[0-9]{3,}|[0-9]{5,}/).map { String($0.0) } ?? ""
@@ -117,11 +153,11 @@ public struct InvoiceParser: InvoiceParsing {
             }
 
             let known = key.firstMatch(of: /(?i)\b(ecogas|metrogas|epec|edenor|edesur|aysa|naturgy|osde|carrefour|coto|jumbo)\b/)
-            if let known, index < 10 || key == "epec" || key.contains("epec com ar") {
+            if let known, kind != .cardStatement, index < 10 || key == "epec" || key.contains("epec com ar") {
                 let name = String(known.1)
                 let displayName = ["epec", "aysa", "osde"].contains(name.lowercased()) ? name.uppercased() : name.capitalized
                 providers.append(Suggestion(value: displayName, evidence: line, strength: 4))
-            } else if index < 4, !isDue, rank == 0, dates.isEmpty, line.count <= 75,
+            } else if index < 4, (kind != .cardStatement || (!line.contains(where: \.isNumber) && !key.hasPrefix("resumen"))), !isDue, rank == 0, dates.isEmpty, line.count <= 75,
                       key.filter(\.isLetter).count >= 2,
                       !["factura", "ticket", "fecha", "periodo", "cuit", "iva", "comprobante", "original", "copia", "pago"].contains(where: { key.hasPrefix($0) }) {
                 providers.append(Suggestion(value: line, evidence: line, strength: max(1, 3 - index)))
@@ -143,6 +179,43 @@ public struct InvoiceParser: InvoiceParsing {
     private func fieldValue(_ line: String) -> String {
         guard let colon = line.firstIndex(of: ":") else { return "" }
         return String(line[line.index(after: colon)...]).trimmed
+    }
+
+    private func statementAmountRank(_ key: String) -> Int {
+        let excluded = ["minimo", "anterior", "consumo", "compra", "cuota", "financi", "a favor", "impuesto", "limite"]
+        guard !excluded.contains(where: key.contains) else { return 0 }
+        let labels = ["total a pagar", "importe a pagar", "saldo a pagar", "saldo actual", "saldo total",
+                      "saldo en pesos", "saldo en dolares", "total en pesos", "total en dolares",
+                      "saldo pesos", "saldo dolares", "total pesos", "total dolares", "saldo ars", "saldo usd",
+                      "total ars", "total usd"]
+        return labels.contains { key == $0 || key.hasPrefix($0 + " ") } ? 4 : 0
+    }
+
+    private func statementAmounts(line: String, following: String, key: String, previous: String) -> [Money] {
+        // Two plain figures have a currency only when the preceding row labels both columns.
+        let columns: [Currency]
+        switch previous {
+        case "pesos dolares", "ars usd": columns = [.ars, .usd]
+        case "dolares pesos", "usd ars": columns = [.usd, .ars]
+        default: columns = []
+        }
+        if columns.count == 2,
+           let pair = line.wholeMatch(of: /[\p{L} \t:]+([0-9]+(?:[.,][0-9]+)*)[ \t]+([0-9]+(?:[.,][0-9]+)*)/),
+           let first = invoiceMoney(String(pair.1), currency: columns[0]),
+           let second = invoiceMoney(String(pair.2), currency: columns[1]) {
+            return [first, second].filter { $0.minor > 0 }
+        }
+        let pesos = key.contains("pesos") || key.hasSuffix(" ars")
+        let dollars = key.contains("dolares") || key.hasSuffix(" usd")
+        let labelCurrency: Currency? = pesos == dollars ? nil : (dollars ? .usd : .ars)
+        let inline = money(in: line, currency: labelCurrency ?? .ars, allowPlain: labelCurrency != nil)
+        if !inline.isEmpty { return inline.filter { labelCurrency == nil || $0.currency == labelCurrency } }
+        // Only associate the following line when it consists entirely of a monetary value.
+        guard !line.contains(where: \.isNumber),
+              labelCurrency != nil || following.prefixMatch(of: /(?i)^(?:ARS|USD|US\$|U\$S|\$)/) != nil,
+              let value = invoiceMoney(following, currency: labelCurrency ?? .ars), value.minor > 0,
+              labelCurrency == nil || value.currency == labelCurrency else { return [] }
+        return [value]
     }
 
     private func amountRank(_ key: String, isDue: Bool, isFirst: Bool, isSecond: Bool) -> Int {
