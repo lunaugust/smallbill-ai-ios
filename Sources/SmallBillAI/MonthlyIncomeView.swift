@@ -4,20 +4,24 @@ import SmallBillCore
 import SmallBillImport
 
 struct MonthlyIncomeView: View {
-    @Environment(AppStore.self) private var store
     let month: LocalDate
+    let entries: [Income]
     @State private var editing: Income?
 
     var body: some View {
-        let entries = store.ledger.incomes.filter { $0.date.isInMonth(of: month) }.sorted { $0.date > $1.date }
-        DisclosureGroup(tr("Ingresos del mes")) {
+        let totals = entries.reduce(into: MonthlyAmounts()) { sum, income in
+            let entry = MonthlyAmounts(income: income)
+            sum.pesos += entry.pesos
+            sum.usdc += entry.usdc
+        }
+        DisclosureGroup {
             ForEach(entries) { income in
                 Button {
                     editing = income
                 } label: {
                     VStack(alignment: .leading) {
-                        LedgerLine(title: income.source.isEmpty ? tr("Ingreso") : income.source,
-                                   value: income.currency.rawValue + " " + income.currency.format(income.currency.amount(income.minor)))
+                        MonthlyAmountRow(title: income.source.isEmpty ? tr("Ingreso") : income.source,
+                                         amounts: MonthlyAmounts(income: income))
                         Text(income.date.formatted).font(.caption)
                     }
                 }
@@ -25,17 +29,12 @@ struct MonthlyIncomeView: View {
             Button(tr("Agregar ingreso"), systemImage: "plus") {
                 editing = Income(date: LocalDate().isInMonth(of: month) ? LocalDate() : LocalDate(year: month.year, month: month.month, day: 1)!)
             }
+        } label: {
+            MonthlyAmountRow(title: tr("Ingresos"), amounts: totals)
         }
         .sheet(item: $editing) { income in
             NavigationStack { IncomeEditor(income: income) }
         }
-        ForEach(IncomeCurrency.allCases, id: \.self) { unit in
-            let total = entries.filter { $0.currency == unit }.reduce(Decimal.zero) { $0 + unit.amount($1.minor) }
-            if total > 0 {
-                LedgerLine(title: tr("Ingresos") + " · " + unit.rawValue, value: unit.format(total))
-            }
-        }
-
     }
 }
 
