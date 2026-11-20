@@ -1,4 +1,5 @@
 #if os(iOS)
+import SmallBillImport
 import AVFoundation
 import PhotosUI
 import SmallBillCore
@@ -12,8 +13,6 @@ struct ImportView: View {
     @Environment(\.openURL) private var openURL
     let kind: DocumentKind
     var detectsKind = false
-    var extractor: any DocumentTextExtractor = LocalDocumentExtractor()
-    var parser: any InvoiceParsing = InvoiceParser()
     var sharedEntry: SharedImportInbox.Entry?
     var onSharedSave: (() -> Void)?
     @State private var startedSharedImport = false
@@ -21,7 +20,7 @@ struct ImportView: View {
     @State private var showCamera = false
     @State private var photo: PhotosPickerItem?
     @State private var pendingCapture: Result<CapturedDocument, Error>?
-    @State private var imported: ImportResult?
+    @State private var imported: ImportAnalysis?
     @State private var overrideKind: DocumentKind?
     @State private var manualKind: DocumentKind?
     @State private var task: Task<Void, Never>?
@@ -30,22 +29,13 @@ struct ImportView: View {
     @State private var problem: String?
     @State private var cameraDenied = false
 
-    private struct ImportResult {
-        let capture: CapturedDocument
-        let extracted: ExtractedDocument
-        let bill: ImportDraft
-        let receipt: ImportDraft
-        let initialKind: DocumentKind
-    }
-
     var body: some View {
         Group {
             if let imported {
                 let reviewKind = overrideKind ?? imported.initialKind
-                let draft = reviewKind == .bill ? imported.bill : imported.receipt
-                RecordEditor(
+                AppRecordEditor(
                     kind: reviewKind, currency: store.currency,
-                    review: ReviewedDocument(capture: imported.capture, extracted: imported.extracted, draft: draft),
+                    review: imported.review(as: reviewKind),
                     didSave: finishReview,
                     onCancel: cancelReview,
                     onChangeKind: { overrideKind = reviewKind == .bill ? .receipt : .bill }
@@ -67,16 +57,7 @@ struct ImportView: View {
         Form {
             if task != nil {
                 Section(tr("Procesando")) {
-                    if progress.total == 0 {
-                        ProgressView(tr("Leyendo el documento"))
-                    } else {
-                        ProgressView(value: Double(progress.done), total: Double(progress.total)) {
-                            VStack(alignment: .leading) {
-                                Text(tr("Analizando el documento en el iPhone"))
-                                Text(String.localizedStringWithFormat(tr("%lld de %lld páginas"), Int64(progress.done), Int64(progress.total)))
-                            }
-                        }
-                    }
+                    ImportProgress(done: progress.done, total: progress.total)
                     Button(tr("Cancelar procesamiento"), role: .cancel, action: cancelWork)
                 }
             } else if let sharedEntry {
@@ -216,30 +197,13 @@ struct ImportView: View {
             do {
                 let document = try await load()
                 try Task.checkCancellation()
-                let result = try await extractor.extract(document) { done, total in
+                let parsed = try await ImportAnalysis.analyze(
+                    document, currency: store.currency, defaultKind: kind, detectKind: detectsKind || sharedEntry != nil
+                ) { done, total in
                     Task { @MainActor in
                         if job == ticket { progress = (done, total) }
                     }
                 }
-                let currency = store.currency
-                let parser = self.parser
-                let defaultKind = kind
-                let shouldDetectKind = detectsKind || sharedEntry != nil
-                let parsed = await Task.detached(priority: .userInitiated) {
-                    let detected = parser.parse(result.text, kind: nil, currency: currency)
-                    let bill = (detected.kind == .bill ? detected : parser.parse(result.text, kind: .bill, currency: currency))
-                        .addingModelEvidence(result.modelEvidence, sourceText: result.text, currency: currency)
-                    let receipt = (detected.kind == .receipt ? detected : parser.parse(result.text, kind: .receipt, currency: currency))
-                        .addingModelEvidence(result.modelEvidence, sourceText: result.text, currency: currency)
-                    let kind: DocumentKind
-                    if shouldDetectKind && detected.hasRecognizedText {
-                        kind = bill.firstDue.candidates.isEmpty ? detected.kind : .bill
-                    } else {
-                        kind = defaultKind
-                    }
-                    return ImportResult(capture: document, extracted: result, bill: bill, receipt: receipt, initialKind: kind)
-                }.value
-                try Task.checkCancellation()
                 imported = parsed
             } catch is CancellationError {
                 return

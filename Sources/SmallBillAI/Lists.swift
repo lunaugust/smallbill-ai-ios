@@ -1,4 +1,5 @@
 #if os(iOS)
+import SmallBillImport
 import SmallBillCore
 import SwiftUI
 
