@@ -69,3 +69,27 @@ public enum ReminderPlanner {
         return Array(reminders.sorted { ($0.fireDate, $0.id) < ($1.fireDate, $1.id) }.prefix(limit))
     }
 }
+
+/// Native amounts before applying the current ARQ sell-USDC quote.
+public struct MonthlyAmounts: Sendable {
+    public var pesos: Decimal
+    public var usdc: Decimal
+
+    public init(pesos: Decimal = .zero, usdc: Decimal = .zero) {
+        self.pesos = pesos
+        self.usdc = usdc
+    }
+
+    public init(income: Income) {
+        let amount = income.currency.amount(income.minor)
+        self.init(pesos: income.currency == .ars ? amount : 0, usdc: income.currency == .usdc ? amount : 0)
+    }
+
+    public func equivalents(at quote: ARQQuote?, coveringPayment: Bool = false) -> (pesos: Decimal?, usdc: Decimal?) {
+        let totalPesos = usdc == 0 ? pesos : quote.map { pesos + usdc * $0.bid }
+        guard pesos != 0 else { return (totalPesos, usdc) }
+        guard let quote else { return (totalPesos, nil) }
+        let converted = coveringPayment ? quote.usdcNeeded(forPesos: pesos) : pesos / quote.bid
+        return (totalPesos, converted.map { usdc + $0 })
+    }
+}

@@ -46,7 +46,6 @@ struct USDCConversion: View {
     @Environment(ARQQuoteStore.self) private var rates
     @Environment(\.scenePhase) private var phase
     let pesos: Decimal
-    var includesOverdue = false
     private let locale = Locale(identifier: "es_AR")
 
     var body: some View {
@@ -54,19 +53,47 @@ struct USDCConversion: View {
             if let quote = rates.quote, let usdc = quote.usdcNeeded(forPesos: pesos) {
                 LedgerLine(title: tr("USDC a convertir"), value: usdc.formatted(.number.locale(locale).precision(.fractionLength(2))) + " USDC")
                     .font(.body)
-                if includesOverdue {
-                    Text(tr("Incluye facturas vencidas por su importe original."))
-                }
+            }
+            ARQQuoteCaption()
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .task(id: phase) {
+            if phase == .active { await rates.watch() }
+        }
+    }
+}
+
+struct ARQQuoteCaption: View {
+    @Environment(ARQQuoteStore.self) private var rates
+    @State private var showsExactRate = false
+    var compact = false
+    private let locale = Locale(identifier: "es_AR")
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let quote = rates.quote {
                 let bid = quote.bid.formatted(.number.locale(locale).precision(.fractionLength(0...38)))
                 let time = quote.date.formatted(.dateTime.day().month().hour().minute().second().locale(locale))
-                Text(String(format: tr("ARQ · 1 USDC = %@ ARS · %@"), bid, time))
+                let exact = String(format: tr("ARQ · 1 USDC = %@ ARS · %@"), bid, time)
+                if compact {
+                    DisclosureGroup(isExpanded: $showsExactRate) {
+                        Text(exact)
+                    } label: {
+                        let rounded = IncomeCurrency.ars.format(quote.bid)
+                        let minute = quote.date.formatted(.dateTime.day().month().hour().minute().locale(locale))
+                        Text(String(format: tr("Cotización ARQ · 1 USDC ≈ %@ ARS · %@"), rounded, minute))
+                    }
+                } else {
+                    Text(exact)
+                }
                 TimelineView(.explicit([.distantPast, quote.date.addingTimeInterval(61)])) { _ in
                     if rates.failed || quote.isStale(at: .now) {
                         Text(tr("Cotización anterior"))
                         retry
                     }
                 }
-            } else if rates.failed || rates.quote != nil {
+            } else if rates.failed {
                 Text(tr("Cotización no disponible"))
                 retry
             } else {
@@ -75,9 +102,6 @@ struct USDCConversion: View {
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
-        .task(id: phase) {
-            if phase == .active { await rates.watch() }
-        }
     }
 
     private var retry: some View {

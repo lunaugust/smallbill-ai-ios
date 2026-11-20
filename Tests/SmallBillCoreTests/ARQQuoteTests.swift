@@ -99,3 +99,27 @@ private func quote(_ tickers: String...) throws -> ARQQuote {
     ledger.markUnpaid(bill.id)
     #expect(ledger.bills[0].payment == nil)
 }
+
+@Test func monthlyAmountsValueBothCurrenciesWithOneFullPrecisionBid() throws {
+    let arq = try quote(ticker(bid: "100.001"))
+    let usdc = Income(date: LocalDate(), currency: .usdc, minor: 1_234_567)
+    let native = MonthlyAmounts(income: usdc)
+    #expect(native.usdc == Decimal(string: "1.234567"))
+    let mixed = MonthlyAmounts(pesos: arq.bid * 2, usdc: native.usdc)
+    let totals = mixed.equivalents(at: arq)
+    #expect(totals.pesos == mixed.pesos + native.usdc * arq.bid)
+    #expect(totals.usdc == native.usdc + 2)
+    #expect(MonthlyAmounts(pesos: 1).equivalents(at: arq).usdc == 1 / arq.bid)
+    #expect(MonthlyAmounts(pesos: 1).equivalents(at: arq, coveringPayment: true).usdc == Decimal(string: "0.01"))
+}
+
+@Test func monthlyAmountsWithoutQuoteKeepOnlyCompleteTotals() {
+    let pesos = MonthlyAmounts(pesos: 123).equivalents(at: nil)
+    #expect(pesos.pesos == 123 && pesos.usdc == nil)
+    let usdc = MonthlyAmounts(usdc: 5).equivalents(at: nil)
+    #expect(usdc.pesos == nil && usdc.usdc == 5)
+    let mixed = MonthlyAmounts(pesos: 123, usdc: 5).equivalents(at: nil)
+    #expect(mixed.pesos == nil && mixed.usdc == nil)
+    let zero = MonthlyAmounts().equivalents(at: nil)
+    #expect(zero.pesos == 0 && zero.usdc == 0)
+}

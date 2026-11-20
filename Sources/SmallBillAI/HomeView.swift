@@ -5,6 +5,7 @@ import SmallBillCore
 import SwiftUI
 
 struct HomeView: View {
+    @Environment(ARQQuoteStore.self) private var rates
     @Environment(AppStore.self) private var store
     @Environment(\.scenePhase) private var phase
     let sharedCount: Int
@@ -16,6 +17,9 @@ struct HomeView: View {
     var body: some View {
         let pesos = MonthlyReport(ledger: store.ledger, month: month, currency: .ars, today: today)
         let dollars = MonthlyReport(ledger: store.ledger, month: month, currency: .usd, today: today)
+        let incomes = store.ledger.incomes.filter { $0.date.isInMonth(of: month) }.sorted { $0.date > $1.date }
+        let needsQuote = !incomes.isEmpty || pesos.spent != 0 || pesos.pending != 0 || pesos.paidObligations != 0
+        let watchQuote = phase == .active && needsQuote
         let unpaid = store.ledger.bills.filter { !$0.isPaid }
         let dated = unpaid.filter { $0.firstDue != nil }.sorted { $0.firstDue! < $1.firstDue! }
         let overdue = dated.prefix { $0.firstDue! < today }
@@ -92,15 +96,22 @@ struct HomeView: View {
                     Spacer()
                     monthButton(1)
                 }
-                MonthlyIncomeView(month: month)
-                LedgerLine(title: tr("Gastado (pagado)"), value: amounts(pesos.spent, dollars.spent))
-                LedgerLine(title: tr("Pendiente de pago"), value: amounts(pesos.pending, dollars.pending))
-                if pesos.pending > 0 {
-                    USDCConversion(pesos: pesos.pending, includesOverdue: pesos.overdue.contains {
-                        $0.firstDue?.isInMonth(of: month) == true
-                    })
+                VStack(alignment: .leading, spacing: 5) {
+                    MonthlyAmountRow(title: tr("Pendiente de pago"), amounts: MonthlyAmounts(pesos: pesos.pending),
+                                     dollars: dollars.pending, pending: true)
+                    if pesos.overdue.contains(where: { $0.firstDue?.isInMonth(of: month) == true }) ||
+                        dollars.overdue.contains(where: { $0.firstDue?.isInMonth(of: month) == true }) {
+                        Text(tr("Incluye facturas vencidas por su importe original."))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
-                LedgerLine(title: tr("Facturas pagadas del mes"), value: amounts(pesos.paidObligations, dollars.paidObligations))
+                MonthlyIncomeView(month: month, entries: incomes)
+                MonthlyAmountRow(title: tr("Gastos"), amounts: MonthlyAmounts(pesos: pesos.spent), dollars: dollars.spent)
+                MonthlyAmountRow(title: tr("Facturas pagadas con vencimiento en el mes"),
+                                 amounts: MonthlyAmounts(pesos: pesos.paidObligations), dollars: dollars.paidObligations)
+                if needsQuote {
+                    ARQQuoteCaption(compact: true)
+                }
                 DisclosureGroup(tr("Gastos por categoría"), isExpanded: $showsCategories) {
                     if pesos.spent == 0 && dollars.spent == 0 {
                         Text(tr("Todavía no hay gastos para este mes.")).foregroundStyle(.secondary)
@@ -111,6 +122,9 @@ struct HomeView: View {
             }
         }
         .navigationTitle(tr("Inicio"))
+        .task(id: watchQuote) {
+            if watchQuote { await rates.watch() }
+        }
         .onChange(of: phase, initial: true) { if phase == .active { today = LocalDate() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = LocalDate() }
     }
@@ -161,7 +175,12 @@ struct HomeView: View {
                     let share = (total / report.spent).formatted(.percent.locale(Locale(identifier: "es_AR")).precision(.fractionLength(0...1)))
                     HStack {
                         Image(systemName: category.icon).foregroundStyle(category.tint).accessibilityHidden(true)
-                        LedgerLine(title: category.name, value: formatted(total, currency: currency) + " · " + share)
+                        if currency == .ars {
+                            MonthlyAmountRow(title: category.name + " · " + share, amounts: MonthlyAmounts(pesos: total))
+                        } else {
+                            LedgerLine(title: category.name + " · " + share,
+                                       value: String(format: tr("%@ sin convertir"), formatted(total, currency: currency)))
+                        }
                     }
                 }
             }

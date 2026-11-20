@@ -49,7 +49,7 @@ Open the saved statement and choose **Pagar pesos**, **Pagar dólares**, or **Pa
 
 **USDC a convertir** estimates how much USDC to sell for an unpaid peso balance. The app fetches the [ARQ USDC/ARS bid](https://api.arqfinance.com/v1/tickers?currencies=ARS) while an estimate is visible and rounds the result up to two decimal places. Only the currency code goes to ARQ. Bill amounts and documents stay on the iPhone.
 
-For overdue bills, the detail uses a confirmed second amount through its deadline or lets you enter the current payable amount. **Resumen del mes** uses the original amounts of the month’s unpaid peso balances. **Cotización anterior** shows the last quote available in the current session if a refresh fails or the quote is over a minute old.
+For overdue bills, the detail uses a confirmed second amount through its deadline or lets you enter the current payable amount. **Resumen del mes** shows ARS and USDC together. It values the selected month at the displayed ARQ bid, marks conversions with ≈, and lists USD separately. The pending USDC estimate uses the original unpaid peso balances and rounds up. Tap the quote to see its full precision and timestamp. **Cotización anterior** shows the last quote available in the current session if a refresh fails or the quote is over a minute old.
 
 ## On-device document analysis
 

@@ -260,3 +260,10 @@
 "USDC utilizados" = "USDC utilizados";
 "Ingresá 0 si pagaste con pesos que ya tenías." = "Ingresá 0 si pagaste con pesos que ya tenías.";
 "Ingresá los USDC utilizados, con hasta seis decimales." = "Ingresá los USDC utilizados, con hasta seis decimales.";
+"Importes originales sin convertir" = "Importes originales sin convertir";
+"+ %@ sin convertir" = "+ %@ sin convertir";
+"%@ sin cotización" = "%@ sin cotización";
+"Aproximadamente %@" = "Aproximadamente %@";
+"Facturas pagadas con vencimiento en el mes" = "Facturas pagadas con vencimiento en el mes";
+"%@ sin convertir" = "%@ sin convertir";
+"Cotización ARQ · 1 USDC ≈ %@ ARS · %@" = "Cotización ARQ · 1 USDC ≈ %@ ARS · %@";
