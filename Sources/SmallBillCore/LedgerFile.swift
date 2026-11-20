@@ -18,12 +18,12 @@ package struct LedgerFile {
 
     package func load() throws -> Ledger {
         let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url))
-        guard (1...2).contains(snapshot.version) else { throw FormatError.unsupportedVersion }
+        guard (1...3).contains(snapshot.version) else { throw FormatError.unsupportedVersion }
         return snapshot.ledger
     }
 
     package func save(_ ledger: Ledger) throws {
-        let data = try JSONEncoder().encode(Snapshot(version: 2, ledger: ledger))
+        let data = try JSONEncoder().encode(Snapshot(version: 3, ledger: ledger))
         #if os(iOS)
         try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         #else

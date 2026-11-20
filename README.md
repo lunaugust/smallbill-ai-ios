@@ -1,6 +1,6 @@
 # SmallBill AI
 
-SmallBill AI is an offline SwiftUI app for iPhone on iOS 17 or later. It tracks bills and paid expenses in Argentine Spanish. Import a bill or ticket from the camera, Photos, or Files, then review the suggested fields alongside the original. Inicio shows overdue bills and the next confirmed deadline across both currencies. The month selector under **Resumen del mes** controls paid spending, pending obligations, paid bills, and the category breakdown.
+SmallBill AI is a SwiftUI app for iPhone on iOS 17 or later. It tracks bills and paid expenses offline in Argentine Spanish. Import a bill or ticket from the camera, Photos, or Files, then review the suggested fields alongside the original. Inicio shows overdue bills and the next confirmed deadline across both currencies. The month selector under **Resumen del mes** controls paid spending, pending obligations, paid bills, and the category breakdown.
 
 ## Build on Linux
 
@@ -45,6 +45,12 @@ Under **Facturas → Agregar factura**, import the statement or choose **Resumen
 
 Open the saved statement and choose **Pagar pesos**, **Pagar dólares**, or **Pagar ambos**. A combined payment uses one date and creates one linked expense per currency. Paying a single balance leaves the other pending with its reminders. Each payment can be edited or reversed separately. **Inicio** shows the obligations and spending across both currencies.
 
+## USDC for ARS bills
+
+**USDC a convertir** estimates how much USDC to sell for an unpaid peso balance. The app fetches the [ARQ USDC/ARS bid](https://api.arqfinance.com/v1/tickers?currencies=ARS) while an estimate is visible and rounds the result up to two decimal places. Only the currency code goes to ARQ. Bill amounts and documents stay on the iPhone.
+
+For overdue bills, the detail uses a confirmed second amount through its deadline or lets you enter the current payable amount. **Resumen del mes** uses the original amounts of the month’s unpaid peso balances. **Cotización anterior** shows the last quote available in the current session if a refresh fails or the quote is over a minute old.
+
 ## On-device document analysis
 
 - **iOS 27 with Apple Intelligence available:** Foundation Models analyzes the photo or rendered PDF page alongside text from Vision and the PDF. [Apple’s multimodal prompting documentation](https://developer.apple.com/documentation/foundationmodels/analyzing-images-with-multimodal-prompting)
@@ -73,6 +79,7 @@ All documents here are synthetic. Use the [two-page gas PDF](output/pdf/ecogas-p
 | Duplicate import | Reimport the exact gas PDF. The duplicate prompt offers to open the existing bill. Cancel and verify only one bill exists. |
 | Permissions and reminders | Test permission deferred, allowed, denied, and revoked after authorization. Use a future first deadline and eligible local times, including today and tomorrow. Save a bill with the action and verify notification reconciliation after the app becomes active. Verify that the notification shows the provider, unpaid amounts with currency codes, and the first due date. Edit the provider or pay one currency before delivery and verify the pending reminder updates. Check the default 3/1/0 offsets, past-time skipping, due-date edits, foreground/background delivery, and opening the relevant bill from a notification. |
 | Payment | Mark the bill paid with a chosen date. Verify the linked expense appears once and reminders are canceled. Relaunch, edit the payment, revert to pending, then verify both delete options. |
+| USDC estimate | Compare a pending ARS bill with ARQ’s sell-USDC calculator. Change the peso amount during payment, change the month on Inicio, and pay only the ARS portion of a mixed statement. Check the quote time after foregrounding. In airplane mode check **Cotización anterior** after a successful fetch, then relaunch and check **Cotización no disponible**. Restore connectivity and tap **Actualizar**. Check the amount and controls with VoiceOver and large Dynamic Type. |
 | Offline and errors | Repeat manual entry, OCR, save, and reminders in airplane mode with locally available documents. Try a corrupt PDF, a password-protected PDF, and an oversized file. Check the manual fallback with camera access denied. |
 | Display and deletion | On iOS 26 or later, scroll through the native glass bars and check the import button. Repeat navigation on iOS 17. In both the app and the share action, verify light and dark appearances, the smallest supported width, VoiceOver reading order, the largest Dynamic Type size, Increase Contrast, Reduce Transparency, and Reduce Motion. Use **Inicio → Ajustes → Borrar todos los datos** and verify the ledger, documents, and reminders are cleared. |
 

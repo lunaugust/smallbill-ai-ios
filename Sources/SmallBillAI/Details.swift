@@ -8,6 +8,8 @@ struct BillDetail: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     let id: UUID
+    @Environment(\.scenePhase) private var phase
+    @State private var today = LocalDate()
     @State private var edit = false
     @State private var paymentSelection: PaymentSelection?
     @State private var undoCurrency: Currency?
@@ -17,7 +19,7 @@ struct BillDetail: View {
 
     var body: some View {
         if let bill = store.ledger.bills.first(where: { $0.id == id }) {
-            let status = bill.status(on: LocalDate())
+            let status = bill.status(on: today)
             Form {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
@@ -79,6 +81,8 @@ struct BillDetail: View {
                 Section { Button(tr("Eliminar factura"), role: .destructive) { showDelete = true } }
             }
             .navigationTitle(bill.cardStatement == nil ? tr("Factura") : tr("Resumen de tarjeta"))
+            .onChange(of: phase, initial: true) { if phase == .active { today = LocalDate() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in today = LocalDate() }
             .toolbar { Button(tr("Editar")) { edit = true } }
             .sheet(isPresented: $edit) {
                 NavigationStack { BillEditor(original: bill, currency: bill.amount.currency) }
@@ -118,6 +122,9 @@ struct BillDetail: View {
                 if let payment = balance.payment {
                     LabeledContent(tr("Fecha de pago"), value: payment.date.formatted)
                     LabeledContent(tr("Importe pagado"), value: Money(payment.actualMinor ?? balance.amount.minor, balance.id).formatted)
+                    if let micros = payment.usdcMicros {
+                        LedgerLine(title: tr("USDC utilizados"), value: IncomeCurrency.usdc.format(IncomeCurrency.usdc.amount(micros)) + " USDC")
+                    }
                     NavigationLink(tr("Ver gasto vinculado"), value: RecordRoute.expense(payment.expenseID))
                     if statement {
                         Button(tr("Editar pago") + " · " + balance.id.rawValue) {
@@ -129,6 +136,13 @@ struct BillDetail: View {
                         showUndo = true
                     }
                 } else {
+                    if balance.id == .ars {
+                        if let amount = bill.payablePesos(on: today) {
+                            USDCConversion(pesos: amount.decimal)
+                        } else {
+                            OverdueConversion()
+                        }
+                    }
                     Button(statement ? balance.id.payTitle : tr("Marcar como pagada"), systemImage: "checkmark.circle") {
                         paymentSelection = PaymentSelection(currencies: [balance.id])
                     }
@@ -155,6 +169,17 @@ struct BillDetail: View {
     }
 }
 
+private struct OverdueConversion: View {
+    @State private var currentAmount = ""
+
+    var body: some View {
+        AmountField(title: tr("Importe vigente en ARS para estimar los USDC"), amount: $currentAmount)
+        if let amount = MoneyParser.parse(currentAmount), amount.currency == .ars, amount.minor > 0 {
+            USDCConversion(pesos: amount.decimal)
+        }
+    }
+}
+
 private struct PaymentSelection: Identifiable {
     let id = UUID()
     let currencies: [Currency]
@@ -166,11 +191,16 @@ private struct PaymentEditor: View {
     @Environment(\.dismiss) private var dismiss
     let bill: Bill
     @State private var date = Date.now
+    @Environment(ARQQuoteStore.self) private var rates
+    @State private var usdcOverride: String?
     let selection: PaymentSelection
     @State private var amounts: [Currency: String]
     init(bill: Bill, selection: PaymentSelection) {
         self.bill = bill
         self.selection = selection
+        _usdcOverride = State(initialValue: bill.balance(in: .ars)?.payment?.usdcMicros.map {
+            IncomeCurrency.usdc.format(IncomeCurrency.usdc.amount($0))
+        })
         let balance = selection.currencies.first.flatMap { bill.balance(in: $0) }
         _date = State(initialValue: min(balance?.payment?.date.date() ?? .now, .now))
         var values: [Currency: String] = [:]
@@ -200,6 +230,15 @@ private struct PaymentEditor: View {
                     }
                 }
             }
+            if let amount = pesosToConvert {
+                USDCConversion(pesos: amount.decimal)
+            }
+            if selection.currencies.contains(.ars) {
+                AmountField(title: tr("USDC utilizados"), amount: Binding(
+                    get: { paymentUSDC }, set: { usdcOverride = $0 }
+                ))
+                Text(tr("Ingresá 0 si pagaste con pesos que ya tenías.")).foregroundStyle(.secondary)
+            }
             if latePayment {
                 Notice(text: tr("Pasó el primer vencimiento. Ingresá el importe que pagaste."))
                 if let second = bill.secondAmount, let secondDue = bill.secondDue, LocalDate(date) <= secondDue {
@@ -219,6 +258,24 @@ private struct PaymentEditor: View {
 
     private var latePayment: Bool { bill.firstDue.map { LocalDate(date) > $0 } ?? false }
 
+    private var paymentUSDC: String {
+        if let usdcOverride { return usdcOverride }
+        guard LocalDate(date) == LocalDate(), let pesos = pesosToConvert,
+              let quote = rates.quote, !rates.failed, !quote.isStale(at: .now),
+              let estimate = quote.usdcNeeded(forPesos: pesos.decimal) else { return "" }
+        return IncomeCurrency.usdc.format(estimate)
+    }
+
+    private var pesosToConvert: Money? {
+        guard selection.currencies.contains(.ars), let balance = bill.balance(in: .ars),
+              balance.payment == nil else { return nil }
+        if bill.cardStatement != nil, !latePayment { return balance.amount }
+        let input = amounts[.ars, default: ""].trimmed
+        if input.isEmpty { return latePayment ? nil : balance.amount }
+        guard let parsed = MoneyParser.parse(input), parsed.currency == .ars, parsed.minor > 0 else { return nil }
+        return parsed
+    }
+
     private func pay() {
         do {
             var actual: [Currency: Int64] = [:]
@@ -234,12 +291,22 @@ private struct PaymentEditor: View {
                     return
                 }
             }
+            var micros: Int64?
+            if selection.currencies.contains(.ars) {
+                let input = paymentUSDC.trimmed
+                if input.wholeMatch(of: /0+(?:,0{1,6})?/) != nil { micros = 0 }
+                else { micros = IncomeCurrency.usdc.minorUnits(input) }
+                guard micros != nil else {
+                    problem = tr("Ingresá los USDC utilizados, con hasta seis decimales.")
+                    return
+                }
+            }
             try store.change { ledger in
                 if bill.cardStatement != nil {
                     try ledger.recordStatementPayment(bill.id, currencies: Set(selection.currencies), date: LocalDate(date),
-                                                      actualAmounts: actual, editing: selection.editing)
+                                                      actualAmounts: actual, usdcMicros: micros, editing: selection.editing)
                 } else {
-                    try ledger.markPaid(bill.id, date: LocalDate(date), actualMinor: actual[bill.amount.currency])
+                    try ledger.markPaid(bill.id, date: LocalDate(date), actualMinor: actual[bill.amount.currency], usdcMicros: micros)
                 }
             }
             dismiss()

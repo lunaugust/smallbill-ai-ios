@@ -8,6 +8,7 @@ import UserNotifications
 struct SmallBillAIApp: App {
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var delegate
     @State private var store: AppStore?
+    @State private var rates = ARQQuoteStore()
     @State private var storageProblem: String?
 
     var body: some Scene {
@@ -16,6 +17,7 @@ struct SmallBillAIApp: App {
                 if let store {
                     RootView(delegate: delegate)
                         .environment(store)
+                        .environment(rates)
                 } else {
                     ContentUnavailableView {
                         Label(tr("No se pudo abrir SmallBill AI"), systemImage: "externaldrive.badge.exclamationmark")
