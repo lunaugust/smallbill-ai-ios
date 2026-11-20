@@ -6,6 +6,21 @@ package func tr(_ key: String) -> String {
     Bundle.module.localizedString(forKey: key, value: key, table: nil)
 }
 
+package extension DocumentKind {
+    var title: String {
+        switch self {
+        case .bill: tr("Factura")
+        case .receipt: tr("Ticket")
+        case .cardStatement: tr("Resumen de tarjeta")
+        }
+    }
+}
+
+package extension Currency {
+    var balanceTitle: String { self == .ars ? tr("Saldo en pesos") : tr("Saldo en dólares") }
+    var payTitle: String { self == .ars ? tr("Pagar pesos") : tr("Pagar dólares") }
+}
+
 package func formatted(_ decimal: Decimal, currency: Currency) -> String {
     let formatter = NumberFormatter()
     formatter.locale = Locale(identifier: "es_AR")

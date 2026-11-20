@@ -3,7 +3,7 @@ import Foundation
 /// A page's excerpts proposed by the on-device model. They are treated as untrusted input.
 public struct InvoiceModelEvidence: Sendable {
     public enum Key: String, CaseIterable, Sendable {
-        case provider, total, firstDue, secondDue, secondTotal, issueDate, purchaseDate
+        case provider, total, pesosBalance, dollarsBalance, firstDue, secondDue, secondTotal, issueDate, purchaseDate
     }
 
     public let excerpts: [Key: String]
@@ -28,7 +28,10 @@ public extension ImportDraft {
                       let value = read(excerpt) else { continue }
                 let normalized = excerpt.merchantKey
                 let corroborated = !normalized.isEmpty && source.contains(" " + normalized + " ")
-                let strength = corroborated ? corroboratedStrength : 1
+                // A model can quote a payable-looking substring of a purchase or minimum-payment line.
+                // For a statement, the parser must also have seen the value under the appropriate label.
+                let grounded = corroborated && (kind != .cardStatement || key == .provider || field.candidates.contains { $0.value == value })
+                let strength = grounded ? corroboratedStrength : 1
                 if let index = candidates.firstIndex(where: { $0.value == value }) {
                     if candidates[index].strength >= strength { continue }
                     candidates.remove(at: index)
@@ -47,16 +50,24 @@ public extension ImportDraft {
             guard letters >= 2, excerpt.count <= 75, !excerpt.contains(where: \.isNewline) else { return nil }
             return parse(excerpt).provider.suggested
         }
-        let total = add(.total, to: amount) { excerpt -> Money? in
-            let parsed = parse(excerpt).amount
-            if let existing = amount.candidates.first, existing.strength >= 4,
-               (parsed.candidates.first?.strength ?? 0) < existing.strength { return nil }
-            return parsed.suggested
+        let total: Field<Money>
+        if kind == .cardStatement {
+            let pesos = add(.pesosBalance, to: statementBalance(in: .ars)) { parse($0).statementBalance(in: .ars).suggested }
+            let dollars = add(.dollarsBalance, to: statementBalance(in: .usd)) { parse($0).statementBalance(in: .usd).suggested }
+            total = Field(candidates: pesos.candidates + dollars.candidates)
+        } else {
+            total = add(.total, to: amount) { excerpt -> Money? in
+                let parsed = parse(excerpt).amount
+                if let existing = amount.candidates.first, existing.strength >= 4,
+                   (parsed.candidates.first?.strength ?? 0) < existing.strength { return nil }
+                return parsed.suggested
+            }
         }
-        let due = kind == .bill ? add(.firstDue, to: firstDue) { parse($0).firstDue.suggested } : firstDue
+        var due = kind != .receipt ? add(.firstDue, to: firstDue) { parse($0).firstDue.suggested } : firstDue
+        if kind == .cardStatement { due.requiresUnique = true }
         let later = kind == .bill ? add(.secondDue, to: secondDue) { parse($0).secondDue.suggested } : secondDue
         let laterTotal = kind == .bill ? add(.secondTotal, to: secondAmount) { parse($0).secondAmount.suggested } : secondAmount
-        let issue = kind == .bill ? add(.issueDate, to: issueDate) { parse($0).issueDate.suggested } : issueDate
+        let issue = kind != .receipt ? add(.issueDate, to: issueDate) { parse($0).issueDate.suggested } : issueDate
         let purchase = kind == .receipt ? add(.purchaseDate, to: purchaseDate) { parse($0).purchaseDate.suggested } : purchaseDate
         return Self(kind: kind, provider: name, amount: total, firstDue: due, secondDue: later,
                     secondAmount: laterTotal, issueDate: issue, purchaseDate: purchase,

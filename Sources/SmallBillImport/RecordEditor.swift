@@ -23,7 +23,7 @@ package struct RecordEditor: View {
     let review: ReviewedDocument?
     let didSave: (() -> Void)?
     let onCancel: (() -> Void)?
-    let onChangeKind: (() -> Void)?
+    let onChangeKind: ((DocumentKind) -> Void)?
     @State private var currency: Currency
     @State private var name: String
     @State private var amount: String
@@ -43,6 +43,9 @@ package struct RecordEditor: View {
     @State private var includeInSpending: Bool
     @State private var showsOriginal = false
     @State private var changeKindPrompt = false
+    @State private var targetKind: DocumentKind?
+    @State private var statementAmounts: [Currency: String]
+    @State private var omitted = Set<Currency>()
     @State private var remember = false
     @State private var problem: String?
     @State private var duplicate: ImportDuplicate?
@@ -53,7 +56,7 @@ package struct RecordEditor: View {
          change: @escaping ((inout Ledger) throws -> Void, (Attachment, Data)?) throws -> Void,
          bill: Bill? = nil, expense: Expense? = nil,
          review: ReviewedDocument? = nil, didSave: (() -> Void)? = nil,
-         onCancel: (() -> Void)? = nil, onChangeKind: (() -> Void)? = nil,
+         onCancel: (() -> Void)? = nil, onChangeKind: ((DocumentKind) -> Void)? = nil,
          onOpenDuplicate: ((ImportDuplicate) -> Void)? = nil, requestNotifications: (() async -> Void)? = nil) {
         self.kind = kind
         self.ledger = ledger
@@ -71,7 +74,12 @@ package struct RecordEditor: View {
         _currency = State(initialValue: proposed?.currency ?? currency)
         _name = State(initialValue: bill?.provider ?? expense?.payee ?? draft?.provider.suggested ?? "")
         _amount = State(initialValue: proposed?.entryText ?? "")
-        _category = State(initialValue: bill?.categoryID ?? expense?.categoryID)
+        _statementAmounts = State(initialValue: Dictionary(uniqueKeysWithValues: Currency.allCases.map { currency in
+            let value = bill?.balance(in: currency)?.amount ?? draft?.statementBalance(in: currency).suggested
+            return (currency, value?.entryText ?? "")
+        }))
+        _category = State(initialValue: bill?.categoryID ?? expense?.categoryID
+                          ?? (kind == .cardStatement ? Category.defaults.first { $0.name == "Tarjeta" }?.id : nil))
         _firstDue = State(initialValue: bill?.firstDue ?? draft?.firstDue.suggested)
         _secondDue = State(initialValue: bill?.secondDue ?? draft?.secondDue.suggested)
         _secondAmount = State(initialValue: bill?.secondAmount?.entryText
@@ -88,7 +96,7 @@ package struct RecordEditor: View {
         _includeInSpending = State(initialValue: bill?.includeInSpending ?? expense?.includeInSpending ?? true)
     }
 
-    private var isBill: Bool { kind == .bill }
+    private var isBill: Bool { kind != .receipt }
     private var categoryID: UUID { category ?? ledger.category(for: name, details: notes) }
 
     package var body: some View {
@@ -110,13 +118,12 @@ package struct RecordEditor: View {
                     }
                     if onChangeKind != nil {
                         Picker(tr("Tipo de documento"), selection: Binding(get: { kind }, set: {
-                            if $0 != kind { changeKindPrompt = true }
+                            if $0 != kind { targetKind = $0; changeKindPrompt = true }
                         })) {
-                            Text(tr("Factura")).tag(DocumentKind.bill)
-                            Text(tr("Ticket")).tag(DocumentKind.receipt)
+                            ForEach(DocumentKind.allCases, id: \.self) { Text($0.title).tag($0) }
                         }
-                        .confirmationDialog(alternateKindAction, isPresented: $changeKindPrompt, titleVisibility: .visible) {
-                            Button(alternateKindAction) { onChangeKind?() }
+                        .confirmationDialog(tr("Cambiar tipo de documento"), isPresented: $changeKindPrompt, titleVisibility: .visible) {
+                            if let targetKind { Button(targetKind.title) { onChangeKind?(targetKind) } }
                             Button(tr("Cancelar"), role: .cancel) {}
                         } message: {
                             Text(tr("Al cambiar el tipo de documento, se perderán los cambios que hiciste en esta revisión."))
@@ -140,15 +147,22 @@ package struct RecordEditor: View {
                 if let draft = review?.draft {
                     CandidateMenu(title: isBill ? tr("Proveedor") : tr("Comercio"), field: draft.provider, display: { $0 }) { name = $0 }
                 }
-                Picker(tr("Moneda"), selection: $currency) {
-                    ForEach(Currency.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .disabled(bill?.isPaid == true)
-                AmountField(title: isBill ? tr("Importe a pagar") : tr("Importe"), amount: $amount)
-                if let draft = review?.draft {
-                    CandidateMenu(title: isBill ? tr("Importe a pagar") : tr("Importe"), field: draft.amount, display: \.formatted) {
-                        currency = $0.currency
-                        amount = $0.entryText
+                if kind == .cardStatement {
+                    statementFields
+                    Text(tr("Dejá vacío el saldo de la moneda que no tenés que pagar."))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Picker(tr("Moneda"), selection: $currency) {
+                        ForEach(Currency.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .disabled(bill?.isPaid == true)
+                    AmountField(title: isBill ? tr("Importe a pagar") : tr("Importe"), amount: $amount)
+                    if let draft = review?.draft {
+                        CandidateMenu(title: isBill ? tr("Importe a pagar") : tr("Importe"), field: draft.amount, display: \.formatted) {
+                            currency = $0.currency
+                            amount = $0.entryText
+                        }
                     }
                 }
                 Picker(tr("Categoría"), selection: Binding(get: { categoryID }, set: { category = $0 })) {
@@ -166,7 +180,7 @@ package struct RecordEditor: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .navigationTitle(review != nil ? tr("Revisar datos") : (isBill ? tr("Factura") : tr("Gasto")))
+        .navigationTitle(review != nil ? tr("Revisar datos") : (isBill ? kind.title : tr("Gasto")))
         .navigationBarTitleDisplayMode(review != nil ? .inline : .automatic)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -200,29 +214,49 @@ package struct RecordEditor: View {
         }
     }
 
-    private var alternateKindAction: String {
-        isBill ? tr("Cambiar a ticket") : tr("Cambiar a factura")
+    private var statementFields: some View {
+        ForEach(Currency.allCases) { unit in
+            AmountField(title: unit.balanceTitle, amount: Binding(
+                get: { statementAmounts[unit, default: ""] }, set: { statementAmounts[unit] = $0 }
+            ))
+                .disabled(bill?.balance(in: unit)?.payment != nil)
+            if let field = review?.draft.statementBalance(in: unit) {
+                CandidateMenu(title: unit.balanceTitle, field: field, display: \.formatted) {
+                    statementAmounts[unit] = $0.entryText
+                }
+                if field.suggested == nil, !field.candidates.isEmpty, statementAmounts[unit, default: ""].trimmed.isEmpty {
+                    Toggle(tr("Omitir saldo") + " · " + unit.rawValue, isOn: Binding(
+                        get: { omitted.contains(unit) },
+                        set: { if $0 { omitted.insert(unit) } else { omitted.remove(unit) } }
+                    ))
+                }
+            }
+        }
     }
+
+    private var dueTitle: String { kind == .cardStatement ? tr("Vencimiento") : tr("Primer vencimiento") }
 
     private var billFields: some View {
         Group {
             Section(tr("Vencimientos")) {
-                OptionalDateField(title: tr("Primer vencimiento"), date: $firstDue)
+                OptionalDateField(title: dueTitle, date: $firstDue)
                 if let draft = review?.draft {
-                    CandidateMenu(title: tr("Primer vencimiento"), field: draft.firstDue, display: \.formatted) { firstDue = $0 }
+                    CandidateMenu(title: dueTitle, field: draft.firstDue, display: \.formatted) { firstDue = $0 }
                 }
                 if firstDue == nil {
                     Notice(text: tr("Sin fecha confirmada. Esta factura no tendrá recordatorios."))
                 }
-                OptionalDateField(title: tr("Segundo vencimiento"), date: $secondDue)
-                if let draft = review?.draft {
-                    CandidateMenu(title: tr("Segundo vencimiento"), field: draft.secondDue, display: \.formatted) { secondDue = $0 }
-                }
-                AmountField(title: tr("Importe del segundo vencimiento"), amount: $secondAmount)
-                if let draft = review?.draft {
-                    CandidateMenu(title: tr("Importe del segundo vencimiento"), field: draft.secondAmount, display: \.formatted) {
-                        if $0.currency == currency { secondAmount = $0.entryText }
-                        else { problem = message(for: LedgerError.currency) }
+                if kind != .cardStatement {
+                    OptionalDateField(title: tr("Segundo vencimiento"), date: $secondDue)
+                    if let draft = review?.draft {
+                        CandidateMenu(title: tr("Segundo vencimiento"), field: draft.secondDue, display: \.formatted) { secondDue = $0 }
+                    }
+                    AmountField(title: tr("Importe del segundo vencimiento"), amount: $secondAmount)
+                    if let draft = review?.draft {
+                        CandidateMenu(title: tr("Importe del segundo vencimiento"), field: draft.secondAmount, display: \.formatted) {
+                            if $0.currency == currency { secondAmount = $0.entryText }
+                            else { problem = message(for: LedgerError.currency) }
+                        }
                     }
                 }
                 Toggle(tr("Recordatorios"), isOn: $remindersEnabled)
@@ -241,7 +275,7 @@ package struct RecordEditor: View {
                 TextField(tr("Número de factura"), text: $invoiceNumber)
                 TextField(tr("Referencia de pago"), text: $reference)
             }
-            if let paidDate = paymentDate {
+            if kind != .cardStatement, let paidDate = paymentDate {
                 Section(tr("Pago")) {
                     DatePicker(tr("Fecha de pago"), selection: Binding(get: { paymentDate?.date() ?? paidDate.date() },
                                set: { paymentDate = LocalDate($0) }), displayedComponents: .date)
@@ -261,7 +295,8 @@ package struct RecordEditor: View {
         }
     }
 
-    private func enteredMoney(_ text: String) throws -> Money {
+    private func enteredMoney(_ text: String, unit: Currency? = nil) throws -> Money {
+        let currency = unit ?? self.currency
         guard let money = MoneyParser.parse(text, currency: currency), money.minor > 0 else { throw LedgerError.amount }
         guard money.currency == currency else { throw LedgerError.currency }
         return money
@@ -269,15 +304,34 @@ package struct RecordEditor: View {
 
     private func save(allowDuplicate: Bool = false) {
         do {
-            let money = try enteredMoney(amount)
             if isBill {
+                var amounts: [Money] = []
+                if kind == .cardStatement {
+                    for unit in Currency.allCases {
+                        let input = statementAmounts[unit, default: ""].trimmed
+                        if !input.isEmpty {
+                            amounts.append(try enteredMoney(input, unit: unit))
+                        } else if let field = review?.draft.statementBalance(in: unit),
+                                  !field.candidates.isEmpty, field.suggested == nil, !omitted.contains(unit) {
+                            problem = tr("Revisá el saldo o confirmá que querés omitirlo.") + " " + unit.rawValue
+                            return
+                        }
+                    }
+                } else {
+                    amounts = [try enteredMoney(amount)]
+                }
+                guard let money = amounts.first else { throw LedgerError.amount }
                 var next = bill ?? Bill(provider: name.trimmed, amount: money, categoryID: categoryID)
                 next.provider = name.trimmed
                 next.categoryID = categoryID
                 next.amount = money
                 next.firstDue = firstDue
-                next.secondDue = secondDue
-                next.secondAmount = secondAmount.trimmed.isEmpty ? nil : try enteredMoney(secondAmount)
+                if kind == .cardStatement {
+                    next.cardStatement = CardStatement(additionalAmount: amounts.dropFirst().first)
+                } else {
+                    next.secondDue = secondDue
+                    next.secondAmount = secondAmount.trimmed.isEmpty ? nil : try enteredMoney(secondAmount)
+                }
                 next.issueDate = issue
                 next.period = period.trimmed
                 next.invoiceNumber = invoiceNumber.trimmed
@@ -287,7 +341,7 @@ package struct RecordEditor: View {
                 next.remindersEnabled = remindersEnabled
                 next.includeInSpending = includeInSpending
                 if let review { next.source = review.capture.source }
-                if let paymentDate {
+                if kind != .cardStatement, let paymentDate {
                     if let firstDue, paymentDate > firstDue, actualAmount.trimmed.isEmpty {
                         problem = tr("Pasó el primer vencimiento. Ingresá el importe que pagaste.")
                         return
@@ -309,6 +363,7 @@ package struct RecordEditor: View {
                     return
                 }
             } else {
+                let money = try enteredMoney(amount)
                 guard let purchase else { problem = tr("Ingresá la fecha de compra."); return }
                 var next = expense ?? Expense(payee: name.trimmed, amount: money, date: purchase, categoryID: categoryID)
                 next.payee = name.trimmed
